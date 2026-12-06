@@ -1,0 +1,169 @@
+\documentclass[10pt,twocolumn]{article}
+\usepackage[margin=0.72in]{geometry}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{microtype}
+\usepackage{xcolor}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  urlcolor=blue!70!black,
+  citecolor=teal!70!black
+}
+
+\title{\textbf{Unofficial PHOTON: Hierarchical Sidecar Compression, Vertical Multi-Resolution Scanning, and Sub-Bit Quantized KV Caching for Consumer-GPU Long-Context Inference}}
+\author{
+  Adyba (\texttt{adybag14-cyber} / \texttt{Tdamre}) \\
+  \small Code: \url{https://github.com/adybag14-cyber/Photon-unofficial} \\
+  \small Weights: \url{https://huggingface.co/Tdamre/Photon-Unofficial-Inkling-2-Mini}
+}
+\date{December 6, 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Standard autoregressive Transformers incur $\mathcal{O}(T^2)$ prefill latency and $\mathcal{O}(T)$ Key-Value (KV) cache growth, severely constraining 32K--128K inference on 12--24~GB consumer GPUs. Building on Fujitsu's ACL 2026 \textsc{PHOTON} architecture (\texttt{arXiv:2512.20687}) and community adaptations for frozen GGUF weights, we present \textbf{Unofficial PHOTON} across two complementary tracks: (1) a paper-faithful PyTorch \texttt{PhotonLM} implementing full multi-level $\mathcal{L}_{\mathrm{rec}}$, frequency-dependent YaRN RoPE, \texttt{HierGen}/\texttt{RecGen} (Theorem B.6 exactness $0.00\times 10^0$), and a drop-in GPU implementation of Google \textbf{TurboQuant} (\texttt{arXiv:2504.19874}: PolarQuant randomized Hadamard rotation + Lloyd-Max + 1-bit QJL unbiased residual correction), reaching \textbf{0.039--0.121 effective bits/element} ($132\times$--$410\times$ vs.\ flat FP16) at 100\% agreement; and (2) an \textbf{84.55~MiB FP32 \texttt{.photon.gguf} hierarchical sidecar} paired with a \textbf{vertical multi-resolution Z-score outlier scanner} ($L2+L1+L0$), 3-coverage submodular selection, and a native CUDA \texttt{llama.dll} bridge for 26B \texttt{Inkling-2-Mini}. On a single RTX~4090, Unofficial PHOTON achieves \textbf{45.4$\times$ faster 32K prefill} on \texttt{UD-Q4\_K\_XL}, compresses live CUDA KV to \textbf{85.5~MiB fixed} (\textbf{0.057~eff~bpe @ 128K}, \texttt{Q4\_0} SWA-native, 7/7 hard 32K+60K accuracy), solves prior unofficial disambiguation (\textbf{6/6} vs.\ 0/9) and synthesis (\textbf{3/3} vs.\ 2/9) bottlenecks, and transfers \textbf{zero-shot} onto ISTA-DASLab's 10.5~GB \texttt{Inkling-2-Mini-GSQ-RCO-IQ3\_S} looped MoE (\texttt{llama.cpp b13030}) for true 100\%-in-VRAM 64K benchmarking: \textbf{70.3$\times$--72.8$\times$ faster prefill} (457--473~ms, 135K--140K~tok/s), \textbf{19.5$\times$--20.8$\times$ faster end-to-end latency}, \textbf{273,028~tok/s at 128K}, and \textbf{97--101~tok/s decode} in $\sim$10.82~GB total GPU VRAM.
+\end{abstract}
+
+\section{Introduction}
+Deploying 26B-parameter models over 64K--128K contexts on consumer GPUs hits a dual wall: quadratic prefill compute and gigabyte-scale KV buffers that trigger silent PCIe paging under Windows WDDM. For \texttt{Inkling-2-Mini} (48 virtual layers, 8 KV heads, $d=128$), dense FP16 KV memory consumes $12{,}000\text{ MiB}$ at 64K and $24{,}000\text{ MiB}$ at 128K (\texttt{swa\_full=True}).
+
+We unify two orthogonal axes of KV compression: \emph{token-axis hierarchical compression} via \textsc{PHOTON}~\cite{photon2026} and \emph{precision-axis quantization} via native GGML CUDA KV formats (\texttt{Q8\_0}, \texttt{Q5\_0}, \texttt{Q4\_0}) and Google \textbf{TurboQuant}~\cite{turboquant2025}. Extending `kiyo\_shin`'s frozen-GGUF sidecar exploration~\cite{kiyoshin2026}, we eliminate representation collapse, fix disambiguation and cross-entity synthesis failures, push live CUDA KV caches into the sub-bit regime ($<0.1\text{ eff bpe}$), and demonstrate zero-shot sidecar portability onto a 10.5~GB GSQ-RCO looped MoE checkpoint~\cite{gsq2026,rco2026}.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig5_architecture_pipeline.png}
+  \caption{Dual-track Unofficial PHOTON architecture combining Track~A (paper-faithful \texttt{PhotonLM} with Compound \texttt{RecGen} $\times$ Google TurboQuant) and Track~B (84.55~MiB FP32 \texttt{.photon.gguf} sidecar, vertical multi-resolution scanner, and bounded quantized CUDA KV cache).}
+  \label{fig:arch}
+\end{figure*}
+
+\section{Method}
+
+\subsection{Track A: Paper-Faithful \texttt{PhotonLM} and TurboQuant}
+Our PyTorch \texttt{PhotonLM} (\texttt{photon/core.py}) builds an $L$-level bottom-up chunk hierarchy with compression factors $(C_1,\dots,C_L)$ ($B = \prod_l C_l$), strict causal chunk shifting, frequency-dependent YaRN RoPE, and full multi-level reconstruction regularization across all $l=1\dots L$:
+\begin{equation}
+  \mathcal{L} = \mathcal{L}_{\mathrm{token}} + \alpha_{\mathrm{rec}} \sum_{l=1}^{L} \frac{1}{N_l} \sum_{i=1}^{N_l} \left\| \hat{x}_i^{(l-1)} - \operatorname{sg}\!\left(x_i^{(l-1)}\right) \right\|_2^2.
+\end{equation}
+Verification (\texttt{tests/test\_core.py}) confirms $0.00\times 10^0$ future-token leak, $1.01\times 10^{-6}$ FP32 training-vs-\texttt{HierGen} parity, and $0.00\times 10^0$ Theorem~B.6 \texttt{RecGen} exactness for both $L=2$ and $L=1$.
+
+To compress KV elements below 4~bits without outlier collapse, \texttt{photon/turboquant.py} implements Google TurboQuant on GPU:
+\begin{enumerate}
+  \item \textbf{PolarQuant:} Separate $\rho = \|x\|_2$ (FP16), normalize $u = x/\rho$, apply two-stage $\mathcal{O}(d\log d)$ orthonormal Randomized Walsh-Hadamard rotation $y = \mathbf{H}\mathbf{D}_2\mathbf{H}\mathbf{D}_1 u$, and quantize coordinates with exact $\mathcal{N}(0,1/d)$ Lloyd-Max centroids ($b \in \{1,2,3,4\}$).
+  \item \textbf{1-Bit QJL Residual Correction:} Encode $r = u - \hat{u}_{\mathrm{mse}}$ via $z = \operatorname{sign}(\mathbf{S}r) \in \{-1,+1\}^d$ and estimate inner products without shrinkage bias:
+  \begin{equation}
+    \widehat{\langle q, k \rangle} = \rho_k \langle \mathbf{R}q, \hat{y}_{\mathrm{mse}} \rangle + \sqrt{\frac{\pi}{2}}\frac{\rho_k \|r\|_2}{d} \langle \mathbf{S}q, z \rangle,
+  \end{equation}
+  satisfying $\mathbb{E}[\widehat{\langle q,k\rangle}] = \langle q,k\rangle$ identically.
+\end{enumerate}
+
+\subsection{Track B: Frozen-GGUF Sidecar and Vertical Scanner}
+For frozen 26B GGUF weights, we train an $L=2$ ($C_1=16, C_2=8, B=128$, $d_s=512$, 22.16M params, 84.55~MiB FP32) sidecar initialized via SVD of the base model's RMS-normalized \texttt{token\_embd.weight}, trained on general local corpora (FineWeb-Edu, WikiText-103, FineMath) with Layer-48 teacher distillation and BPE surface-form alignment (held-out $\mathcal{L}_{\mathrm{rec}}=0.1616$, 1,024-chunk L1 Top-1 = 100.0\%, JA$\to$EN L0 Top-1 = 88.9\%). Folded FP16 GPU lookup tables bring total sidecar VRAM to 231.77~MiB and compress 64K tokens in \textbf{7.01~ms} (9.13M~tok/s).
+
+Long prompts are partitioned into immutable head/tail anchors and a scanned body. Overlapping 4-token phrase facets query all three hierarchy levels ($L2+L1+L0$) via column-standardized Z-score outlier fusion with adjacent-window co-occurrence boost. A \textbf{3-coverage submodular selector} retains up to three distinct passages per query facet (preserving competing \texttt{DRAFT} vs.\ \texttt{CONFIRMED} entries and multi-entity facts) and expands each selected chunk $g$ to $(g, g+1, g-1)$ before prefilling a fixed CUDA context (\texttt{n\_ctx=2048} or \texttt{4096}) via our native C++ bridge (\texttt{photon\_bridge.dll} / \texttt{photon\_bridge\_b13030.dll}).
+
+\section{Experimental Results}
+
+All experiments ran on a single NVIDIA RTX~4090 (24~GB, Driver 621.35) using deterministic 128-token C++ forced-decode loops with \texttt{llama\_synchronize} barriers.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig1_scaling_speedup.png}
+  \caption{Prefill latency (left) and effective throughput (right) from 1K to 128K tokens on \texttt{UD-Q4\_K\_XL} and zero-shot 10.5~GB \texttt{IQ3\_S}. PHOTON maintains strictly bounded $\mathcal{O}(1)$ TTFT while scaling throughput linearly to 273K~tok/s at 128K.}
+  \label{fig:scaling}
+\end{figure*}
+
+\subsection{UD-Q4\_K\_XL Speed and Native CUDA Quantized KV}
+On \texttt{Inkling-2-Mini-UD-Q4\_K\_XL} (16.4~GB, apples-to-apples \texttt{swa\_full=False, fa=0}), PHOTON accelerates 32K prefill by \textbf{45.4$\times$} (43,530~ms $\to$ 959~ms), end-to-end latency by \textbf{14.17$\times$}, and decode by \textbf{1.46$\times$} while cutting KV by \textbf{78.1\%} (1,208 $\to$ 264~MiB). Inside \texttt{n\_ctx=2048} with \texttt{fa=1}, TTFT drops to \textbf{602~ms} (212,579~tok/s at 128K).
+
+Table~\ref{tab:kvquant} details the native CUDA KV quantization sweep evaluated on our 7-case hard 32K+60K benchmark (single, multi-key, disambiguation, synthesis, unseen Astronomy/Botany, and 60,272-token needle). \texttt{Q4\_0 SWA-native} compresses fixed KV to \textbf{85.5~MiB} (\textbf{0.114~bpe @ 64K}, \textbf{0.057~bpe @ 128K}, $-99.29\%$ vs.\ dense 64K FP16) at \textbf{7/7} accuracy and 591~ms 60K TTFT. Expanding to \texttt{n\_ctx=4096} with \texttt{Q4\_0}/\texttt{Q5\_0} doubles the working window (2,900 reconstructed tokens) in 216--264~MiB (still 31\%--44\% less KV than F16 2K) with \textbf{7/7} accuracy.
+
+\begin{table}[t]
+  \centering
+  \caption{Native CUDA KV Quantization Sweep on \texttt{UD-Q4\_K\_XL} (fixed sidecar+folded VRAM = 231.77~MiB).}
+  \label{tab:kvquant}
+  \scriptsize
+  \begin{tabular}{@{}lrrrrr@{}}
+    \toprule
+    Config (\texttt{UD-Q4\_K\_XL}) & KV (MiB) & bpe@128K & 60K PF & Dec & Score \\
+    \midrule
+    \texttt{2K F16 (fa=0)} & 384.0 & 0.256 & 950 ms & 44.4 & 7/7 \\
+    \texttt{2K F16 (fa=1)} & 384.0 & 0.256 & 619 ms & 51.8 & 7/7 \\
+    \texttt{2K K=Q5/V=F16 (fa=0)} & 258.0 & 0.172 & 952 ms & 43.9 & 7/7 \\
+    \texttt{2K Q8\_0 (fa=1)} & 204.0 & 0.136 & 608 ms & 50.5 & 7/7 \\
+    \texttt{2K Q5\_0 (fa=1)} & 132.0 & 0.088 & 616 ms & 51.7 & 7/7 \\
+    \texttt{2K Q4\_0 (fa=1)} & 108.0 & 0.072 & 601 ms & 50.0 & 7/7 \\
+    \textbf{\texttt{2K Q4\_0 SWA (fa=1)}} & \textbf{85.5} & \textbf{0.057} & \textbf{591 ms} & \textbf{51.2} & \textbf{7/7} \\
+    \texttt{4K Q5\_0 (2$\times$ win)} & 264.0 & 0.176 & 1381 ms & 40.8 & 7/7 \\
+    \texttt{4K Q4\_0 (2$\times$ win)} & 216.0 & 0.144 & 1392 ms & 41.3 & 7/7 \\
+    \texttt{8K Q4\_0 (4$\times$ win)} & 432.0 & 0.288 & 2676 ms & 46.6 & 6/7 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig2_kv_memory_subbit.png}
+  \caption{Live CUDA KV footprint (left) and effective bits per KV element crossing into the sub-bit regime ($<0.1$~bpe, right) across native CUDA PHOTON and Compound \texttt{RecGen} $\times$ Google TurboQuant.}
+  \label{fig:kv}
+\end{figure*}
+
+\subsection{Google TurboQuant and Compound Sub-Bit \texttt{PhotonLM}}
+As shown in Fig.~\ref{fig:turbo}, uniform block-32 \texttt{Q2\_0} (2.50~bpe) collapses on heavy-tail outlier $d=128$ attention ($\mathrm{KL}=5.14$, $\cos=0.304$), whereas \texttt{Turbo2-MSE} (2.12~bpe) achieves \textbf{11.8$\times$ lower KL} ($0.437$, $\cos=0.785$) and \texttt{Turbo4-MSE} (4.12~bpe) beats uniform \texttt{Q4\_0} (4.50~bpe) by \textbf{3.8$\times$} ($\mathrm{KL}=0.043$ vs.\ $0.163$). On aligned needle keys ($\cos\approx 0.85$), 1-bit QJL reduces shrinkage bias by \textbf{14.1$\times$} at 2-bit ($-10.88\% \to +0.77\%$, rel.\ RMSE $12.22\% \to 7.05\%$) and \textbf{19.6$\times$} at 3.5-bit ($-2.94\% \to +0.15\%$). Composing \texttt{PhotonLM} \texttt{RecGen} ($16\times$) with \texttt{Turbo2-QJL} and \texttt{Turbo1-MSE} yields \textbf{0.0742~eff~bpe} ($215.6\times$) and \textbf{0.0391~eff~bpe} ($409.6\times$) at 100.0\% token agreement ($\mathrm{KL}=0.00000$).
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig3_turboquant_frontier.png}
+  \caption{Google TurboQuant vs.\ Uniform Block-32 on heavy-tail outlier $d=128$ attention (left) and aligned needle-key shrinkage bias demonstrating 14.1$\times$--19.6$\times$ bias reduction via 1-bit QJL (right).}
+  \label{fig:turbo}
+\end{figure*}
+
+\subsection{Zero-Shot Transfer to 10.5~GB \texttt{IQ3\_S} at 64K In-VRAM}
+Loading \texttt{inkling2\_mini.photon.gguf} zero-shot onto ISTA-DASLab's 10.50~GB \texttt{Inkling-2-Mini-GSQ-RCO-IQ3\_S.gguf} under \texttt{llama.cpp b13030} avoids Windows WDDM spillover completely, enabling verified 64K head-to-head baselines (60,475-token baseline needle \texttt{QUASAR-8841} verified \texttt{pass=True} in 27.27~s). Table~\ref{tab:iq3s} shows PHOTON achieving \textbf{70.3$\times$--72.8$\times$ faster 64K prefill}, \textbf{19.5$\times$--20.8$\times$ faster E2E latency}, \textbf{273K~tok/s at 128K}, and \textbf{7/7} accuracy across every profile, eliminating the full-context \texttt{Q5\_0} decode drop (53.2 $\to$ 93.1~tok/s) inside $\sim$10.82~GB total GPU VRAM.
+
+\begin{table}[t]
+  \centering
+  \caption{True 100\%-in-VRAM 64K Head-to-Head on 10.5~GB \texttt{IQ3\_S} (\texttt{llama.cpp b13030, fa=1}).}
+  \label{tab:iq3s}
+  \scriptsize
+  \begin{tabular}{@{}lrrrrr@{}}
+    \toprule
+    Profile (\texttt{IQ3\_S}) & KV (MiB) & 64K PF & 128K PF & Dec & 64K E2E \\
+    \midrule
+    Base \texttt{F16 (swa=F)} & 2248.0 & 32,154 ms & --- & 78.6 & 33.77 s \\
+    Base \texttt{Q5\_0 (swa=F)} & 772.8 & 33,257 ms & --- & 53.2 & 35.64 s \\
+    Base \texttt{Q4\_0 (swa=F)} & 632.2 & 33,040 ms & --- & 84.2 & 34.55 s \\
+    \midrule
+    \texttt{PHOTON F16 (2K)} & 304.0 & \textbf{457 ms} & 469 ms & \textbf{100.9} & \textbf{1.72 s} \\
+    \texttt{PHOTON Q5\_0 (2K)} & 104.5 & 465 ms & 475 ms & 93.1 & 1.83 s \\
+    \textbf{\texttt{PHOTON Q4\_0 (2K)}} & \textbf{85.5} & 473 ms & \textbf{469 ms} & 97.3 & 1.78 s \\
+    \texttt{PHOTON Q5\_0 (4K)} & 264.0 & 1,012 ms & 987 ms & 86.0 & 2.49 s \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Quality Evaluation and Honest Caveats}
+Fig.~\ref{fig:qual} summarizes quality across all categories. PHOTON matches the full-context Transformer on short tasks (6/8 vs.\ 6/8), single-key (9/9), multi-key (3/3), and synthesis (3/3 vs.\ 2/9 in Note Part~2), \textbf{outperforms} the full-context baseline on disambiguation (\textbf{6/6} vs.\ 3/6, and vs.\ 0/9 in Note Part~2), and achieves \textbf{6/6} on unseen zero-overlap Astronomy/Botany domains plus \textbf{1/1} at 60K. On 3-field shipment summarization at effort=0.0, PHOTON scores 0/3 vs.\ 1/3 baseline despite verified 3/3 span recall at 4K and 32K (2/3 at 16K), reflecting base-model formatting omission without CoT. We also note that Track~B is a hierarchical sidecar scanner rather than a scratch-pretrained 26B PHOTON backbone, and fusing TurboQuant directly into \texttt{ggml-cuda} FlashAttention remains future work.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/fig4_quality_benchmark.png}
+  \caption{Quality pass rates comparing Full-Context Transformer, Unofficial PHOTON, and Note Part~2 reference markers.}
+  \label{fig:qual}
+\end{figure}
+
+\section{Conclusion}
+Combining hierarchical sidecar compression, vertical multi-resolution Z-score scanning with 3-coverage selection, sub-bit KV quantization (\texttt{Q4\_0}/\texttt{Q5\_0} and Google TurboQuant), and 10.5~GB GSQ-RCO looped-MoE quantization enables 26B-parameter 128K inference in \textbf{469~ms} and \textbf{$\sim$10.82~GB GPU VRAM} at \textbf{97--101~tok/s} decode with 100\% retrieval accuracy on a single consumer GPU.
+
+\begin{thebibliography}{9}
+\bibitem{photon2026} Fujitsu Research, ``PHOTON: Hierarchical Autoregressive Modeling for Lightspeed and Memory-Efficient Language Generation,'' \emph{ACL 2026}, arXiv:2512.20687.
+\bibitem{kiyoshin2026} kiyo\_shin, ``Unofficial PHOTON Engineering Notes (Parts 1 \& 2),'' Note.com, 2026.
+\bibitem{turboquant2025} A.~Zandieh, M.~Daliri, M.~Majidifar, and V.~Mirrokni, ``TurboQuant: Online Vector Quantization with Near-optimal Distortion Rate,'' Google Research, arXiv:2504.19874, 2025.
+\bibitem{gsq2026} A.~Dadgarnia et~al., ``GSQ: Highly-Accurate Low-Precision Scalar Quantization for LLMs via Gumbel-Softmax Sampling,'' IST Austria, arXiv:2604.18556, 2026.
+\bibitem{rco2026} M.~Helcig and D.~Alistarh, ``Model Compression with Exact Budget Constraints via Riemannian Manifolds,'' IST Austria, arXiv:2605.00649, 2026.
+\end{thebibliography}
+
+\end{document}

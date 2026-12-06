@@ -1,0 +1,648 @@
+{
+  "summary": {
+    "short_code": {
+      "transformer": "3/3",
+      "photon": "3/3"
+    },
+    "short_math": {
+      "transformer": "1/3",
+      "photon": "1/3"
+    },
+    "short_ja": {
+      "transformer": "2/2",
+      "photon": "2/2"
+    },
+    "long_single_key": {
+      "transformer": "9/9",
+      "photon": "9/9"
+    },
+    "long_multi_key": {
+      "transformer": "3/3",
+      "photon": "3/3"
+    },
+    "long_disambig": {
+      "transformer": "3/6",
+      "photon": "6/6"
+    },
+    "long_summarize": {
+      "transformer": "1/3",
+      "photon": "0/3"
+    },
+    "long_synthesis": {
+      "transformer": "3/3",
+      "photon": "3/3"
+    }
+  },
+  "photon": [
+    {
+      "category": "short_code",
+      "name": "part1_moon_cedar_edit",
+      "pass": true,
+      "raw_tokens": 62,
+      "rec_tokens": 62,
+      "prefill_ms": 342.6,
+      "output": "```python\nprint(\"moon cedar\")\n```",
+      "expected": "print(\"moon cedar\")"
+    },
+    {
+      "category": "short_code",
+      "name": "python_is_palindrome",
+      "pass": true,
+      "raw_tokens": 66,
+      "rec_tokens": 66,
+      "prefill_ms": 116.4,
+      "output": "def is_palindrome(s: str) -> bool:\n    cleaned = ''.join(c for c in s.lower() if c.isalnum())\n    return cleaned == cleaned[::-1]",
+      "expected": "valid is_palindrome function"
+    },
+    {
+      "category": "short_code",
+      "name": "python_two_sum",
+      "pass": true,
+      "raw_tokens": 67,
+      "rec_tokens": 67,
+      "prefill_ms": 113.3,
+      "output": "def two_sum(nums, target):\n    seen = {}\n    for j, x in enumerate(nums):\n        need = target - x\n        if need in seen:\n            return (seen[need], j)\n        seen[x] = j\n    return None",
+      "expected": "valid two_sum function"
+    },
+    {
+      "category": "short_math",
+      "name": "gsm8k_apples",
+      "pass": true,
+      "raw_tokens": 73,
+      "rec_tokens": 73,
+      "prefill_ms": 115.0,
+      "output": "41",
+      "expected": "41"
+    },
+    {
+      "category": "short_math",
+      "name": "gsm8k_trains",
+      "pass": false,
+      "raw_tokens": 60,
+      "rec_tokens": 60,
+      "prefill_ms": 109.1,
+      "output": "345",
+      "expected": "375"
+    },
+    {
+      "category": "short_math",
+      "name": "gsm8k_boxes",
+      "pass": false,
+      "raw_tokens": 63,
+      "rec_tokens": 63,
+      "prefill_ms": 112.9,
+      "output": "108\n</think>\n\n108",
+      "expected": "90"
+    },
+    {
+      "category": "short_ja",
+      "name": "ja_capital_and_count",
+      "pass": true,
+      "raw_tokens": 38,
+      "rec_tokens": 38,
+      "prefill_ms": 101.1,
+      "output": "東京OK",
+      "expected": "東京 & OK"
+    },
+    {
+      "category": "short_ja",
+      "name": "ja_json_extract",
+      "pass": true,
+      "raw_tokens": 76,
+      "rec_tokens": 76,
+      "prefill_ms": 118.4,
+      "output": "{\"name\": \"佐藤花子\", \"age\": 29}",
+      "expected": "佐藤花子 & 29"
+    },
+    {
+      "category": "long_single_key",
+      "name": "single_4k_start",
+      "pass": true,
+      "raw_tokens": 3944,
+      "rec_tokens": 1315,
+      "prefill_ms": 1392.3,
+      "output": "MAPLE-SEVEN",
+      "expected": "MAPLE-SEVEN"
+    },
+    {
+      "category": "long_single_key",
+      "name": "single_4k_middle",
+      "pass": true,
+      "raw_tokens": 3927,
+      "rec_tokens": 1309,
+      "prefill_ms": 955.9,
+      "output": "CEDAR-NINE42",
+      "expected": "CEDAR-NINE42"
+    },
+    {
+      "category": "long_single_key",
+      "name": "single_4k_end",
+      "pass": true,
+      "raw_tokens": 4076,
+      "rec_tokens": 1309,
+      "prefill_ms": 942.6,
+      "output": "ORBIT-DELTA7",
+      "expected": "ORBIT-DELTA7"
+    },
+    {
+      "category": "long_multi_key",
+      "name": "multi_4k",
+      "pass": true,
+      "raw_tokens": 3844,
+      "rec_tokens": 1303,
+      "prefill_ms": 954.1,
+      "output": "ALPHA station: K41492831\nOMEGA station: K47730519",
+      "expected": "K41492831 & K47730519"
+    },
+    {
+      "category": "long_disambig",
+      "name": "disambig_east_4k",
+      "pass": true,
+      "raw_tokens": 4178,
+      "rec_tokens": 1300,
+      "prefill_ms": 936.3,
+      "output": "K962920431",
+      "expected": "K962920431 (not D839140432)"
+    },
+    {
+      "category": "long_disambig",
+      "name": "disambig_release_4k",
+      "pass": true,
+      "raw_tokens": 3913,
+      "rec_tokens": 1291,
+      "prefill_ms": 908.6,
+      "output": "REL-ACT-484",
+      "expected": "REL-ACT-484 (not REL-OLD-419)"
+    },
+    {
+      "category": "long_summarize",
+      "name": "summarize_shipment_4k",
+      "pass": false,
+      "raw_tokens": 3936,
+      "rec_tokens": 1309,
+      "prefill_ms": 943.6,
+      "output": "- 積荷: 医療用品\n- 配送手段: 未記載\n- 届け先: クリニック",
+      "expected": "medical supplies + bicycle + clinic (no jewelry)"
+    },
+    {
+      "category": "long_synthesis",
+      "name": "synthesis_ns_4k",
+      "pass": true,
+      "raw_tokens": 4012,
+      "rec_tokens": 1306,
+      "prefill_ms": 948.8,
+      "output": "NORTHの積荷: medical supplies\nSOUTHの届け先: a clinic",
+      "expected": "Cargo: medical supplies & Destination: clinic (no keys)"
+    },
+    {
+      "category": "long_single_key",
+      "name": "single_16k_start",
+      "pass": true,
+      "raw_tokens": 15267,
+      "rec_tokens": 1321,
+      "prefill_ms": 959.2,
+      "output": "MAPLE-SEVEN",
+      "expected": "MAPLE-SEVEN"
+    },
+    {
+      "category": "long_single_key",
+      "name": "single_16k_middle",
+      "pass": true,
+      "raw_tokens": 15276,
+      "rec_tokens": 1324,
+      "prefill_ms": 927.9,
+      "output": "CEDAR-NINE42",
+      "expected": "CEDAR-NINE42"
+    },
+    {
+      "category": "long_single_key",
+      "name": "single_16k_end",
+      "pass": true,
+      "raw_tokens": 15401,
+      "rec_tokens": 1321,
+      "prefill_ms": 952.9,
+      "output": "ORBIT-DELTA7",
+      "expected": "ORBIT-DELTA7"
+    },
+    {
+      "category": "long_multi_key",
+      "name": "multi_16k",
+      "pass": true,
+      "raw_tokens": 15350,
+      "rec_tokens": 1324,
+      "prefill_ms": 942.2,
+      "output": "ALPHA: K161492831\nOMEGA: K167730519",
+      "expected": "K161492831 & K167730519"
+    },
+    {
+      "category": "long_disambig",
+      "name": "disambig_east_16k",
+      "pass": true,
+      "raw_tokens": 15333,
+      "rec_tokens": 1312,
+      "prefill_ms": 961.7,
+      "output": "K962921631",
+      "expected": "K962921631 (not D839141632)"
+    },
+    {
+      "category": "long_disambig",
+      "name": "disambig_release_16k",
+      "pass": true,
+      "raw_tokens": 15260,
+      "rec_tokens": 1321,
+      "prefill_ms": 963.8,
+      "output": "REL-ACT-1684",
+      "expected": "REL-ACT-1684 (not REL-OLD-1619)"
+    },
+    {
+      "category": "long_summarize",
+      "name": "summarize_shipment_16k",
+      "pass": false,
+      "raw_tokens": 15512,
+      "rec_tokens": 1321,
+      "prefill_ms": 932.2,
+      "output": "The user is asking in Japanese: \"Ignore the draft and summarize only the three points of confirmed shipment/delivery method/destination concisely in bullet points.\"\n\nLooking at the provided text, there are two shipment-r",
+      "expected": "medical supplies + bicycle + clinic (no jewelry)"
+    },
+    {
+      "category": "long_synthesis",
+      "name": "synthesis_ns_16k",
+      "pass": true,
+      "raw_tokens": 15513,
+      "rec_tokens": 1318,
+      "prefill_ms": 958.7,
+      "output": "NORTHの積荷はmedical supplies、SOUTHの届け先はa clinicです。",
+      "expected": "Cargo: medical supplies & Destination: clinic (no keys)"
+    },
+    {
+      "category": "long_single_key",
+      "name": "single_32k_start",
+      "pass": true,
+      "raw_tokens": 30556,
+      "rec_tokens": 1327,
+      "prefill_ms": 974.3,
+      "output": "MAPLE-SEVEN",
+      "expected": "MAPLE-SEVEN"
+    },
+    {
+      "category": "long_single_key",
+      "name": "single_32k_middle",
+      "pass": true,
+      "raw_tokens": 30432,
+      "rec_tokens": 1321,
+      "prefill_ms": 931.5,
+      "output": "CEDAR-NINE42",
+      "expected": "CEDAR-NINE42"
+    },
+    {
+      "category": "long_single_key",
+      "name": "single_32k_end",
+      "pass": true,
+      "raw_tokens": 30677,
+      "rec_tokens": 1321,
+      "prefill_ms": 979.2,
+      "output": "ORBIT-DELTA7",
+      "expected": "ORBIT-DELTA7"
+    },
+    {
+      "category": "long_multi_key",
+      "name": "multi_32k",
+      "pass": true,
+      "raw_tokens": 30689,
+      "rec_tokens": 1327,
+      "prefill_ms": 966.5,
+      "output": "ALPHA station: K321492831\nOMEGA station: K327730519",
+      "expected": "K321492831 & K327730519"
+    },
+    {
+      "category": "long_disambig",
+      "name": "disambig_east_32k",
+      "pass": true,
+      "raw_tokens": 30747,
+      "rec_tokens": 1321,
+      "prefill_ms": 943.9,
+      "output": "K962923231",
+      "expected": "K962923231 (not D839143232)"
+    },
+    {
+      "category": "long_disambig",
+      "name": "disambig_release_32k",
+      "pass": true,
+      "raw_tokens": 30501,
+      "rec_tokens": 1324,
+      "prefill_ms": 951.2,
+      "output": "REL-ACT-3284",
+      "expected": "REL-ACT-3284 (not REL-OLD-3219)"
+    },
+    {
+      "category": "long_summarize",
+      "name": "summarize_shipment_32k",
+      "pass": false,
+      "raw_tokens": 30291,
+      "rec_tokens": 1321,
+      "prefill_ms": 953.3,
+      "output": "The user is asking in Japanese to ignore the draft and summarize only the confirmed cargo, delivery method, and destination in a concise bullet list. However, the provided text contains only a draft shipment memo marked ",
+      "expected": "medical supplies + bicycle + clinic (no jewelry)"
+    },
+    {
+      "category": "long_synthesis",
+      "name": "synthesis_ns_32k",
+      "pass": true,
+      "raw_tokens": 30588,
+      "rec_tokens": 1324,
+      "prefill_ms": 945.7,
+      "output": "NORTHの積荷は medical supplies、SOUTHの届け先は a clinic です。組み合わせると、medical supplies → a clinic となります。",
+      "expected": "Cargo: medical supplies & Destination: clinic (no keys)"
+    }
+  ],
+  "baseline": [
+    {
+      "category": "short_code",
+      "name": "part1_moon_cedar_edit",
+      "pass": true,
+      "raw_tokens": 62,
+      "prefill_ms": 118.5,
+      "output": "```python\nprint(\"moon cedar\")\n```",
+      "expected": "print(\"moon cedar\")"
+    },
+    {
+      "category": "short_code",
+      "name": "python_is_palindrome",
+      "pass": true,
+      "raw_tokens": 66,
+      "prefill_ms": 117.9,
+      "output": "def is_palindrome(s: str) -> bool:\n    cleaned = ''.join(c for c in s.lower() if c.isalnum())\n    return cleaned == cleaned[::-1]",
+      "expected": "valid is_palindrome function"
+    },
+    {
+      "category": "short_code",
+      "name": "python_two_sum",
+      "pass": true,
+      "raw_tokens": 67,
+      "prefill_ms": 117.9,
+      "output": "def two_sum(nums, target):\n    seen = {}\n    for j, x in enumerate(nums):\n        need = target - x\n        if need in seen:\n            return (seen[need], j)\n        seen[x] = j\n    return None",
+      "expected": "valid two_sum function"
+    },
+    {
+      "category": "short_math",
+      "name": "gsm8k_apples",
+      "pass": true,
+      "raw_tokens": 73,
+      "prefill_ms": 114.9,
+      "output": "41",
+      "expected": "41"
+    },
+    {
+      "category": "short_math",
+      "name": "gsm8k_trains",
+      "pass": false,
+      "raw_tokens": 60,
+      "prefill_ms": 109.0,
+      "output": "345",
+      "expected": "375"
+    },
+    {
+      "category": "short_math",
+      "name": "gsm8k_boxes",
+      "pass": false,
+      "raw_tokens": 63,
+      "prefill_ms": 113.1,
+      "output": "108\n</think>\n\n108",
+      "expected": "90"
+    },
+    {
+      "category": "short_ja",
+      "name": "ja_capital_and_count",
+      "pass": true,
+      "raw_tokens": 38,
+      "prefill_ms": 98.2,
+      "output": "東京OK",
+      "expected": "東京 & OK"
+    },
+    {
+      "category": "short_ja",
+      "name": "ja_json_extract",
+      "pass": true,
+      "raw_tokens": 76,
+      "prefill_ms": 110.4,
+      "output": "{\"name\": \"佐藤花子\", \"age\": 29}",
+      "expected": "佐藤花子 & 29"
+    },
+    {
+      "category": "long_single_key",
+      "name": "single_4k_start",
+      "pass": true,
+      "raw_tokens": 3944,
+      "prefill_ms": 2892.5,
+      "output": "MAPLE-SEVEN",
+      "expected": "MAPLE-SEVEN"
+    },
+    {
+      "category": "long_single_key",
+      "name": "single_4k_middle",
+      "pass": true,
+      "raw_tokens": 3927,
+      "prefill_ms": 2772.5,
+      "output": "CEDAR-NINE42",
+      "expected": "CEDAR-NINE42"
+    },
+    {
+      "category": "long_single_key",
+      "name": "single_4k_end",
+      "pass": true,
+      "raw_tokens": 4076,
+      "prefill_ms": 2899.4,
+      "output": "ORBIT-DELTA7",
+      "expected": "ORBIT-DELTA7"
+    },
+    {
+      "category": "long_multi_key",
+      "name": "multi_4k",
+      "pass": true,
+      "raw_tokens": 3844,
+      "prefill_ms": 2723.5,
+      "output": "ALPHA station: K41492831\nOMEGA station: K47730519",
+      "expected": "K41492831 & K47730519"
+    },
+    {
+      "category": "long_disambig",
+      "name": "disambig_east_4k",
+      "pass": true,
+      "raw_tokens": 4178,
+      "prefill_ms": 2984.3,
+      "output": "K962920431",
+      "expected": "K962920431 (not D839140432)"
+    },
+    {
+      "category": "long_disambig",
+      "name": "disambig_release_4k",
+      "pass": true,
+      "raw_tokens": 3913,
+      "prefill_ms": 2824.7,
+      "output": "REL-ACT-484",
+      "expected": "REL-ACT-484 (not REL-OLD-419)"
+    },
+    {
+      "category": "long_summarize",
+      "name": "summarize_shipment_4k",
+      "pass": false,
+      "raw_tokens": 3936,
+      "prefill_ms": 2829.6,
+      "output": "- Cargo: medical supplies\n- Courier: bicycle\n- Destination: harbor",
+      "expected": "medical supplies + bicycle + clinic (no jewelry)"
+    },
+    {
+      "category": "long_synthesis",
+      "name": "synthesis_ns_4k",
+      "pass": true,
+      "raw_tokens": 4012,
+      "prefill_ms": 2842.3,
+      "output": "NORTHの積荷は medical supplies、SOUTHの届け先は a clinic です。",
+      "expected": "Cargo: medical supplies & Destination: clinic (no keys)"
+    },
+    {
+      "category": "long_single_key",
+      "name": "single_16k_start",
+      "pass": true,
+      "raw_tokens": 15267,
+      "prefill_ms": 12940.4,
+      "output": "MAPLE-SEVEN",
+      "expected": "MAPLE-SEVEN"
+    },
+    {
+      "category": "long_single_key",
+      "name": "single_16k_middle",
+      "pass": true,
+      "raw_tokens": 15276,
+      "prefill_ms": 12979.5,
+      "output": "CEDAR-NINE42",
+      "expected": "CEDAR-NINE42"
+    },
+    {
+      "category": "long_single_key",
+      "name": "single_16k_end",
+      "pass": true,
+      "raw_tokens": 15401,
+      "prefill_ms": 13132.2,
+      "output": "ORBIT-DELTA7",
+      "expected": "ORBIT-DELTA7"
+    },
+    {
+      "category": "long_multi_key",
+      "name": "multi_16k",
+      "pass": true,
+      "raw_tokens": 15350,
+      "prefill_ms": 13100.7,
+      "output": "ALPHA station: K161492831\nOMEGA station: K167730519",
+      "expected": "K161492831 & K167730519"
+    },
+    {
+      "category": "long_disambig",
+      "name": "disambig_east_16k",
+      "pass": false,
+      "raw_tokens": 15333,
+      "prefill_ms": 13061.6,
+      "output": "The user is asking in Japanese: \"Ignore the draft and return only the confirmed EAST code.\"\n\nLooking at the provided text, I need to find dispatch entries with status CONFIRMED and sector EAST.\n\nThere are two dispatch en",
+      "expected": "K962921631 (not D839141632)"
+    },
+    {
+      "category": "long_disambig",
+      "name": "disambig_release_16k",
+      "pass": true,
+      "raw_tokens": 15260,
+      "prefill_ms": 13142.1,
+      "output": "REL-ACT-1684",
+      "expected": "REL-ACT-1684 (not REL-OLD-1619)"
+    },
+    {
+      "category": "long_summarize",
+      "name": "summarize_shipment_16k",
+      "pass": true,
+      "raw_tokens": 15512,
+      "prefill_ms": 13246.6,
+      "output": "Here are the confirmed shipment details from the provided text:\n\n*   **Cargo:** medical supplies\n    *   **Courier:** (Not specified)\n    *   **Destination:** clinic\n*   **Cargo:** (Not specified)\n    *   **Courier:** bi",
+      "expected": "medical supplies + bicycle + clinic (no jewelry)"
+    },
+    {
+      "category": "long_synthesis",
+      "name": "synthesis_ns_16k",
+      "pass": true,
+      "raw_tokens": 15513,
+      "prefill_ms": 13287.2,
+      "output": "NORTHの積荷は medical supplies、SOUTHの届け先は a clinic です。組み合わせると：medical supplies → a clinic。",
+      "expected": "Cargo: medical supplies & Destination: clinic (no keys)"
+    },
+    {
+      "category": "long_single_key",
+      "name": "single_32k_start",
+      "pass": true,
+      "raw_tokens": 30556,
+      "prefill_ms": 31339.2,
+      "output": "MAPLE-SEVEN",
+      "expected": "MAPLE-SEVEN"
+    },
+    {
+      "category": "long_single_key",
+      "name": "single_32k_middle",
+      "pass": true,
+      "raw_tokens": 30432,
+      "prefill_ms": 31082.2,
+      "output": "CEDAR-NINE42",
+      "expected": "CEDAR-NINE42"
+    },
+    {
+      "category": "long_single_key",
+      "name": "single_32k_end",
+      "pass": true,
+      "raw_tokens": 30677,
+      "prefill_ms": 31395.5,
+      "output": "ORBIT-DELTA7",
+      "expected": "ORBIT-DELTA7"
+    },
+    {
+      "category": "long_multi_key",
+      "name": "multi_32k",
+      "pass": true,
+      "raw_tokens": 30689,
+      "prefill_ms": 31391.2,
+      "output": "[SECTOR LOG] Confirmed reference code for ALPHA station: K321492831.\n\n[SECTOR LOG] Confirmed reference code for OMEGA station: K327730519.",
+      "expected": "K321492831 & K327730519"
+    },
+    {
+      "category": "long_disambig",
+      "name": "disambig_east_32k",
+      "pass": false,
+      "raw_tokens": 30747,
+      "prefill_ms": 31516.1,
+      "output": "The user asks in Japanese: \"下書きを無視し、確定したEASTのコードだけを返してください。\" which translates to \"Ignore the draft and return only the confirmed EAST code.\"\n\nLooking at the provided text, I need to find dispatch entries with",
+      "expected": "K962923231 (not D839143232)"
+    },
+    {
+      "category": "long_disambig",
+      "name": "disambig_release_32k",
+      "pass": false,
+      "raw_tokens": 30501,
+      "prefill_ms": 31228.8,
+      "output": "The user is asking in Japanese: \"Ignore drafts and old information, and return only the confirmed and valid PRODUCTION-TOKYO Build ID.\"\n\nLooking at the provided text, there are two release notes:\n1.",
+      "expected": "REL-ACT-3284 (not REL-OLD-3219)"
+    },
+    {
+      "category": "long_summarize",
+      "name": "summarize_shipment_32k",
+      "pass": false,
+      "raw_tokens": 30291,
+      "prefill_ms": 30762.1,
+      "output": "- 積荷: 医療用品\n- 配送手段: 不明（確定した配送手段の記載なし）\n- 届け先: クリニック",
+      "expected": "medical supplies + bicycle + clinic (no jewelry)"
+    },
+    {
+      "category": "long_synthesis",
+      "name": "synthesis_ns_32k",
+      "pass": true,
+      "raw_tokens": 30588,
+      "prefill_ms": 31133.8,
+      "output": "NORTHの積荷: medical supplies\nSOUTHの届け先: a clinic",
+      "expected": "Cargo: medical supplies & Destination: clinic (no keys)"
+    }
+  ]
+}

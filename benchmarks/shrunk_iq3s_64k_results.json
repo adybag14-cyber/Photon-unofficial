@@ -1,0 +1,472 @@
+{
+  "model": "Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf",
+  "llama_cpp_build": "b13030",
+  "baseline_60k_needle_check": {
+    "prompt_tokens": 60475,
+    "cuda_kv_mib": 734.25,
+    "prefill_ms": 27268.3,
+    "pass": true,
+    "output": "QUASAR-8841"
+  },
+  "baseline_f16_swa_false_fa1": {
+    "998": {
+      "cuda_kv_mib": 240.0,
+      "prefill_ms_mean": 287.7,
+      "prefill_tps_mean": 3472.1,
+      "decode_tps_mean": 101.7,
+      "total_ms_mean": 1536.3
+    },
+    "3998": {
+      "cuda_kv_mib": 376.0,
+      "prefill_ms_mean": 1250.4,
+      "prefill_tps_mean": 3197.5,
+      "decode_tps_mean": 99.3,
+      "total_ms_mean": 2529.6
+    },
+    "15998": {
+      "cuda_kv_mib": 744.0,
+      "prefill_ms_mean": 5607.0,
+      "prefill_tps_mean": 2853.4,
+      "decode_tps_mean": 95.8,
+      "total_ms_mean": 6933.0
+    },
+    "31998": {
+      "cuda_kv_mib": 1248.0,
+      "prefill_ms_mean": 12734.8,
+      "prefill_tps_mean": 2512.7,
+      "decode_tps_mean": 87.9,
+      "total_ms_mean": 14180.1
+    },
+    "63998": {
+      "cuda_kv_mib": 2248.0,
+      "prefill_ms_mean": 32153.5,
+      "prefill_tps_mean": 1990.4,
+      "decode_tps_mean": 78.6,
+      "total_ms_mean": 33768.5
+    }
+  },
+  "baseline_q5_swa_false_fa1": {
+    "998": {
+      "cuda_kv_mib": 82.5,
+      "prefill_ms_mean": 304.1,
+      "prefill_tps_mean": 3282.1,
+      "decode_tps_mean": 94.0,
+      "total_ms_mean": 1655.2
+    },
+    "3998": {
+      "cuda_kv_mib": 129.25,
+      "prefill_ms_mean": 1266.9,
+      "prefill_tps_mean": 3157.2,
+      "decode_tps_mean": 91.6,
+      "total_ms_mean": 2654.0
+    },
+    "15998": {
+      "cuda_kv_mib": 255.75,
+      "prefill_ms_mean": 5851.5,
+      "prefill_tps_mean": 2734.1,
+      "decode_tps_mean": 79.4,
+      "total_ms_mean": 7451.3
+    },
+    "31998": {
+      "cuda_kv_mib": 429.0,
+      "prefill_ms_mean": 13180.1,
+      "prefill_tps_mean": 2427.8,
+      "decode_tps_mean": 68.6,
+      "total_ms_mean": 15031.5
+    },
+    "63998": {
+      "cuda_kv_mib": 772.75,
+      "prefill_ms_mean": 33257.0,
+      "prefill_tps_mean": 1924.4,
+      "decode_tps_mean": 53.2,
+      "total_ms_mean": 35642.8
+    }
+  },
+  "baseline_q4_swa_false_fa1": {
+    "998": {
+      "cuda_kv_mib": 67.5,
+      "prefill_ms_mean": 314.9,
+      "prefill_tps_mean": 3170.0,
+      "decode_tps_mean": 93.7,
+      "total_ms_mean": 1670.4
+    },
+    "3998": {
+      "cuda_kv_mib": 105.75,
+      "prefill_ms_mean": 1350.8,
+      "prefill_tps_mean": 2959.8,
+      "decode_tps_mean": 93.2,
+      "total_ms_mean": 2713.5
+    },
+    "15998": {
+      "cuda_kv_mib": 209.25,
+      "prefill_ms_mean": 6026.4,
+      "prefill_tps_mean": 2654.7,
+      "decode_tps_mean": 90.3,
+      "total_ms_mean": 7433.0
+    },
+    "31998": {
+      "cuda_kv_mib": 351.0,
+      "prefill_ms_mean": 13561.9,
+      "prefill_tps_mean": 2359.5,
+      "decode_tps_mean": 86.6,
+      "total_ms_mean": 15028.4
+    },
+    "63998": {
+      "cuda_kv_mib": 632.25,
+      "prefill_ms_mean": 33040.3,
+      "prefill_tps_mean": 1937.1,
+      "decode_tps_mean": 84.2,
+      "total_ms_mean": 34549.1
+    }
+  },
+  "photon": {
+    "photon_f16_2k_swa_false_fa1": {
+      "cuda_kv_mib": 304.0,
+      "sidecar_vram_mib": 231.77,
+      "speeds": {
+        "998": {
+          "reconstructed_tokens": 998,
+          "prefill_ms_mean": 304.0,
+          "prefill_tps_mean": 3285.4,
+          "decode_tps_mean": 99.2,
+          "total_ms_mean": 1585.0
+        },
+        "3998": {
+          "reconstructed_tokens": 1324,
+          "prefill_ms_mean": 463.4,
+          "prefill_tps_mean": 8627.4,
+          "decode_tps_mean": 98.8,
+          "total_ms_mean": 1749.0
+        },
+        "15998": {
+          "reconstructed_tokens": 1324,
+          "prefill_ms_mean": 447.4,
+          "prefill_tps_mean": 35763.5,
+          "decode_tps_mean": 97.8,
+          "total_ms_mean": 1746.2
+        },
+        "31998": {
+          "reconstructed_tokens": 1324,
+          "prefill_ms_mean": 455.5,
+          "prefill_tps_mean": 70265.9,
+          "decode_tps_mean": 100.2,
+          "total_ms_mean": 1723.5
+        },
+        "63998": {
+          "reconstructed_tokens": 1324,
+          "prefill_ms_mean": 457.2,
+          "prefill_tps_mean": 140005.7,
+          "decode_tps_mean": 100.9,
+          "total_ms_mean": 1716.7
+        },
+        "127998": {
+          "reconstructed_tokens": 1324,
+          "prefill_ms_mean": 469.2,
+          "prefill_tps_mean": 272802.5,
+          "decode_tps_mean": 100.3,
+          "total_ms_mean": 1735.0
+        }
+      },
+      "quality_score": "7/7",
+      "quality_details": [
+        {
+          "name": "single_32k_middle",
+          "pass": true,
+          "out": "CEDAR-NINE42"
+        },
+        {
+          "name": "multi_32k",
+          "pass": true,
+          "out": "ALPHA station: K321492831\nOMEGA station: K327730519"
+        },
+        {
+          "name": "disambig_east_32k",
+          "pass": true,
+          "out": "K962923231"
+        },
+        {
+          "name": "synthesis_ns_32k",
+          "pass": true,
+          "out": "NORTH\u306e\u7a4d\u8377: medical supplies\nSOUTH\u306e\u5c4a\u3051\u5148: a clinic\n\n\u7d44\u307f\u5408\u308f\u305b: medical supplies \u2192 a clinic"
+        },
+        {
+          "name": "unseen_astro_32k",
+          "pass": true,
+          "out": "Subaru-8m, TRAPPIST-1e, H-alpha"
+        },
+        {
+          "name": "unseen_botany_32k",
+          "pass": true,
+          "out": "1620m, 5.6"
+        },
+        {
+          "name": "needle_60k",
+          "pass": true,
+          "out": "QUASAR-8841",
+          "pf_ms": 452.9
+        }
+      ]
+    },
+    "photon_q5_2k_swa_false_fa1": {
+      "cuda_kv_mib": 104.5,
+      "sidecar_vram_mib": 231.77,
+      "speeds": {
+        "998": {
+          "reconstructed_tokens": 998,
+          "prefill_ms_mean": 297.6,
+          "prefill_tps_mean": 3362.9,
+          "decode_tps_mean": 91.5,
+          "total_ms_mean": 1686.0
+        },
+        "3998": {
+          "reconstructed_tokens": 1324,
+          "prefill_ms_mean": 463.1,
+          "prefill_tps_mean": 8639.0,
+          "decode_tps_mean": 92.2,
+          "total_ms_mean": 1841.0
+        },
+        "15998": {
+          "reconstructed_tokens": 1324,
+          "prefill_ms_mean": 468.8,
+          "prefill_tps_mean": 34124.4,
+          "decode_tps_mean": 91.6,
+          "total_ms_mean": 1855.4
+        },
+        "31998": {
+          "reconstructed_tokens": 1324,
+          "prefill_ms_mean": 462.4,
+          "prefill_tps_mean": 69198.1,
+          "decode_tps_mean": 93.0,
+          "total_ms_mean": 1828.6
+        },
+        "63998": {
+          "reconstructed_tokens": 1324,
+          "prefill_ms_mean": 464.8,
+          "prefill_tps_mean": 137692.5,
+          "decode_tps_mean": 93.1,
+          "total_ms_mean": 1829.7
+        },
+        "127998": {
+          "reconstructed_tokens": 1324,
+          "prefill_ms_mean": 475.2,
+          "prefill_tps_mean": 269388.3,
+          "decode_tps_mean": 93.2,
+          "total_ms_mean": 1837.5
+        }
+      },
+      "quality_score": "7/7",
+      "quality_details": [
+        {
+          "name": "single_32k_middle",
+          "pass": true,
+          "out": "CEDAR-NINE42"
+        },
+        {
+          "name": "multi_32k",
+          "pass": true,
+          "out": "ALPHA station: K321492831\nOMEGA station: K327730519"
+        },
+        {
+          "name": "disambig_east_32k",
+          "pass": true,
+          "out": "K962923231"
+        },
+        {
+          "name": "synthesis_ns_32k",
+          "pass": true,
+          "out": "NORTH\u306e\u7a4d\u8377\u306f\u300cmedical supplies\u300d\u3001SOUTH\u306e\u5c4a\u3051\u5148\u306f\u300ca clinic\u300d\u3067\u3059\u3002\n\n\u7d44\u307f\u5408\u308f\u305b\uff1amedical supplies \u2192 a clinic"
+        },
+        {
+          "name": "unseen_astro_32k",
+          "pass": true,
+          "out": "Subaru-8m, TRAPPIST-1e, H-alpha"
+        },
+        {
+          "name": "unseen_botany_32k",
+          "pass": true,
+          "out": "1620m, 5.6"
+        },
+        {
+          "name": "needle_60k",
+          "pass": true,
+          "out": "QUASAR-8841",
+          "pf_ms": 460.5
+        }
+      ]
+    },
+    "photon_q4_2k_swa_false_fa1": {
+      "cuda_kv_mib": 85.5,
+      "sidecar_vram_mib": 231.77,
+      "speeds": {
+        "998": {
+          "reconstructed_tokens": 998,
+          "prefill_ms_mean": 307.3,
+          "prefill_tps_mean": 3248.0,
+          "decode_tps_mean": 96.8,
+          "total_ms_mean": 1619.3
+        },
+        "3998": {
+          "reconstructed_tokens": 1324,
+          "prefill_ms_mean": 457.2,
+          "prefill_tps_mean": 8747.3,
+          "decode_tps_mean": 96.2,
+          "total_ms_mean": 1777.4
+        },
+        "15998": {
+          "reconstructed_tokens": 1324,
+          "prefill_ms_mean": 458.2,
+          "prefill_tps_mean": 34928.9,
+          "decode_tps_mean": 97.0,
+          "total_ms_mean": 1767.9
+        },
+        "31998": {
+          "reconstructed_tokens": 1324,
+          "prefill_ms_mean": 471.6,
+          "prefill_tps_mean": 67854.2,
+          "decode_tps_mean": 97.6,
+          "total_ms_mean": 1772.4
+        },
+        "63998": {
+          "reconstructed_tokens": 1324,
+          "prefill_ms_mean": 473.1,
+          "prefill_tps_mean": 135264.4,
+          "decode_tps_mean": 97.3,
+          "total_ms_mean": 1779.2
+        },
+        "127998": {
+          "reconstructed_tokens": 1324,
+          "prefill_ms_mean": 468.8,
+          "prefill_tps_mean": 273027.9,
+          "decode_tps_mean": 97.3,
+          "total_ms_mean": 1774.2
+        }
+      },
+      "quality_score": "7/7",
+      "quality_details": [
+        {
+          "name": "single_32k_middle",
+          "pass": true,
+          "out": "CEDAR-NINE42"
+        },
+        {
+          "name": "multi_32k",
+          "pass": true,
+          "out": "ALPHA station: K321492831\nOMEGA station: K327730519"
+        },
+        {
+          "name": "disambig_east_32k",
+          "pass": true,
+          "out": "K962923231"
+        },
+        {
+          "name": "synthesis_ns_32k",
+          "pass": true,
+          "out": "NORTH\u306e\u7a4d\u8377\u306f medical supplies\u3001SOUTH\u306e\u5c4a\u3051\u5148\u306f a clinic \u3067\u3059\u3002\u7d44\u307f\u5408\u308f\u305b\u3066\u8fd4\u3059\u3068\u3001medical supplies \u2192 a clinic \u3067\u3059\u3002"
+        },
+        {
+          "name": "unseen_astro_32k",
+          "pass": true,
+          "out": "Subaru-8m, TRAPPIST-1e, H-alpha"
+        },
+        {
+          "name": "unseen_botany_32k",
+          "pass": true,
+          "out": "1620m, 5.6"
+        },
+        {
+          "name": "needle_60k",
+          "pass": true,
+          "out": "QUASAR-8841",
+          "pf_ms": 472.9
+        }
+      ]
+    },
+    "photon_q5_4k_swa_true_fa1": {
+      "cuda_kv_mib": 264.0,
+      "sidecar_vram_mib": 231.77,
+      "speeds": {
+        "998": {
+          "reconstructed_tokens": 998,
+          "prefill_ms_mean": 287.3,
+          "prefill_tps_mean": 3473.3,
+          "decode_tps_mean": 91.7,
+          "total_ms_mean": 1673.3
+        },
+        "3998": {
+          "reconstructed_tokens": 2749,
+          "prefill_ms_mean": 958.2,
+          "prefill_tps_mean": 4172.5,
+          "decode_tps_mean": 86.4,
+          "total_ms_mean": 2428.8
+        },
+        "15998": {
+          "reconstructed_tokens": 2830,
+          "prefill_ms_mean": 987.1,
+          "prefill_tps_mean": 16207.7,
+          "decode_tps_mean": 86.7,
+          "total_ms_mean": 2452.1
+        },
+        "31998": {
+          "reconstructed_tokens": 2839,
+          "prefill_ms_mean": 1024.1,
+          "prefill_tps_mean": 31249.0,
+          "decode_tps_mean": 85.9,
+          "total_ms_mean": 2503.1
+        },
+        "63998": {
+          "reconstructed_tokens": 2839,
+          "prefill_ms_mean": 1011.8,
+          "prefill_tps_mean": 63253.8,
+          "decode_tps_mean": 86.0,
+          "total_ms_mean": 2489.0
+        },
+        "127998": {
+          "reconstructed_tokens": 2839,
+          "prefill_ms_mean": 987.2,
+          "prefill_tps_mean": 129665.8,
+          "decode_tps_mean": 86.3,
+          "total_ms_mean": 2458.3
+        }
+      },
+      "quality_score": "7/7",
+      "quality_details": [
+        {
+          "name": "single_32k_middle",
+          "pass": true,
+          "out": "CEDAR-NINE42"
+        },
+        {
+          "name": "multi_32k",
+          "pass": true,
+          "out": "ALPHA station: K321492831\nOMEGA station: K327730519"
+        },
+        {
+          "name": "disambig_east_32k",
+          "pass": true,
+          "out": "K962923231"
+        },
+        {
+          "name": "synthesis_ns_32k",
+          "pass": true,
+          "out": "NORTH\u306e\u7a4d\u8377: medical supplies\nSOUTH\u306e\u5c4a\u3051\u5148: a clinic\n\n\u7d44\u307f\u5408\u308f\u305b: medical supplies \u2192 a clinic"
+        },
+        {
+          "name": "unseen_astro_32k",
+          "pass": true,
+          "out": "Subaru-8m, TRAPPIST-1e, H-alpha"
+        },
+        {
+          "name": "unseen_botany_32k",
+          "pass": true,
+          "out": "1620m, 5.6"
+        },
+        {
+          "name": "needle_60k",
+          "pass": true,
+          "out": "QUASAR-8841",
+          "pf_ms": 1024.3
+        }
+      ]
+    }
+  }
+}

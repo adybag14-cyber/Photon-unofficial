@@ -1,0 +1,26 @@
+# Python / PyTorch caches
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Native build artifacts (reproducible via native/build_bridge.cmd & build_bridge_b13030.cmd)
+native/bin/*.dll
+native/bin/*.lib
+native/bin/*.exp
+native/bin/*.obj
+native/bin/*.pdb
+
+# Large local training caches & binary GGUF weights (published on HuggingFace!)
+data/*.pt
+data/*.bin
+data/*.jsonl
+weights/*.gguf
+weights/*.pt
+weights/*.safetensors
+
+# Temporary logs & OS files
+*.log
+.DS_Store
+Thumbs.db
+*.tmp
