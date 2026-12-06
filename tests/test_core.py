@@ -166,8 +166,56 @@ def test_training_and_yarn():
     print(f"[PASS] Frequency-dependent YaRN 4096-token pass clean (L_rec={out_y['loss_rec'].item():.4f})")
 
 
+def test_triton_packed_kv_cache_in_photon_lm():
+    """Verify end-to-end PhotonLM generation using live bit-packed Triton TurboQuant KV caches (Turbo4/2.5/2)."""
+    torch.manual_seed(123)
+    cfg = PhotonConfig(
+        vocab_size=128,
+        hidden_size=512,
+        intermediate_size=1024,
+        num_heads=4,
+        num_kv_heads=2,   # head_dim=128, GQA ratio=2 (exercises native GQA fused Triton kernel!)
+        chunk_lengths=(4, 4),
+        converter_lengths=(2, 2),
+        encoder_layers=(1, 1),
+        decoder_layers=(1, 1),
+        alpha_rec=0.3,
+    )
+    model = PhotonLM(cfg).cuda().to(torch.float16).eval()
+    seq = torch.randint(0, 128, (1, 112), device="cuda")
+    prompt = seq[:, :64]
+    cont = seq[:, 64:]
+
+    with torch.no_grad():
+        _, info_fp16 = model.generate(prompt, num_meta_contexts=3, mode="recgen", forced_continuation=cont)
+        fp16_bytes = info_fp16["global_kv_bytes"]
+        fp16_logits = info_fp16["logits"].float()
+
+        for mode, min_ratio, min_cos in [
+            ("turbo4_mse", 3.5, 0.99),
+            ("turbo2.5_qjl", 5.5, 0.95),
+            ("turbo2_mse", 7.0, 0.95),
+        ]:
+            _, info_t = model.generate(
+                prompt, num_meta_contexts=3, mode="recgen", forced_continuation=cont, triton_turbo_mode=mode
+            )
+            t_bytes = info_t["global_kv_bytes"]
+            ratio = fp16_bytes / max(1.0, t_bytes)
+            cos = torch.nn.functional.cosine_similarity(
+                fp16_logits.reshape(-1), info_t["logits"].float().reshape(-1), dim=0
+            ).item()
+            assert ratio >= min_ratio, f"{mode}: expected >= {min_ratio}x VRAM cut, got {ratio:.2f}x"
+            assert torch.isfinite(info_t["logits"]).all().item(), f"{mode}: non-finite logits!"
+            assert cos >= min_cos, f"{mode}: unexpectedly low teacher-forced logit cosine {cos:.4f}"
+            print(
+                f"[PASS] PhotonLM + TritonPackedKVCache ({mode:12s}): "
+                f"KV={t_bytes:.0f}B vs FP16={fp16_bytes:.0f}B ({ratio:.2f}x real cut), logit cos={cos:.4f}"
+            )
+
+
 if __name__ == "__main__":
     test_causality_and_train_gen_parity()
     test_theorem_b6_exactness_and_l1_support()
     test_training_and_yarn()
+    test_triton_packed_kv_cache_in_photon_lm()
     print("ALL PAPER-SPEC PHOTON CORE TESTS PASSED!")

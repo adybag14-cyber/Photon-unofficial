@@ -176,10 +176,13 @@ class LlamaBlock(nn.Module):
         k = _apply_rope(k, cos, sin)
 
         if kv_cache is not None and hasattr(kv_cache, "append_and_attend"):
-            # Native Google TurboQuant KV cache path (PolarQuant + QJL unbiased inner product!)
-            k_attn = k.repeat_interleave(self.n_rep, dim=1) if self.n_rep > 1 else k
-            v_attn = v.repeat_interleave(self.n_rep, dim=1) if self.n_rep > 1 else v
-            attn_out = kv_cache.append_and_attend(layer_idx, q, k_attn, v_attn, is_causal=(T > 1))
+            # Native Google TurboQuant / Bit-Packed Triton KV cache path!
+            if getattr(kv_cache, "supports_native_gqa", False):
+                attn_out = kv_cache.append_and_attend(layer_idx, q, k, v, is_causal=(T > 1))
+            else:
+                k_attn = k.repeat_interleave(self.n_rep, dim=1) if self.n_rep > 1 else k
+                v_attn = v.repeat_interleave(self.n_rep, dim=1) if self.n_rep > 1 else v
+                attn_out = kv_cache.append_and_attend(layer_idx, q, k_attn, v_attn, is_causal=(T > 1))
         else:
             if kv_cache is not None:
                 k, v = kv_cache.update(layer_idx, k, v)
@@ -538,15 +541,23 @@ class PhotonLM(nn.Module):
         exact_bottleneck_override: Optional[torch.Tensor] = None,
         turbo_k_spec=None,
         turbo_v_spec=None,
+        triton_turbo_mode: Optional[str] = None,
     ) -> Tuple[torch.Tensor, Dict[str, object]]:
-        """Generate continuations via 'hiergen' or 'recgen', optionally with Google TurboQuant KV cache."""
+        """Generate continuations via 'hiergen' or 'recgen', optionally with TurboQuant or Bit-Packed Triton KV cache."""
         assert mode in ("hiergen", "recgen")
         B, T = prompt_ids.shape
         B_meta = self.cfg.meta_context_len
         assert T % B_meta == 0, f"Prompt length {T} must be divisible by meta_context_len {B_meta}"
         L = self.cfg.num_levels
 
-        if turbo_k_spec is not None and turbo_v_spec is not None:
+        if triton_turbo_mode is not None:
+            from .triton_turboquant import TritonPackedKVCache
+            head_dim = self.cfg.hidden_size // self.cfg.num_heads
+            enc_caches = [
+                TritonPackedKVCache(len(self.encoders[l].layers), head_dim, mode=triton_turbo_mode, device=prompt_ids.device, seed=1000 + l * 100)
+                for l in range(L)
+            ]
+        elif turbo_k_spec is not None and turbo_v_spec is not None:
             from .turboquant import TurboQuantKVCache
             head_dim = self.cfg.hidden_size // self.cfg.num_heads
             enc_caches = [

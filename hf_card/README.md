@@ -25,36 +25,36 @@ tags:
   - sub-bit-kv
 ---
 
-# Unofficial PHOTON (v2 — Extreme Limits Edition) for 26B Inkling-2-Mini (`inkling2_mini.photon.gguf`)
+# Unofficial PHOTON (v3 — Apogee Edition) for 26B Inkling-2-Mini (`inkling2_mini.photon.gguf`)
 
 An **`84.55 MiB` FP32 $L=2$ hierarchical compression sidecar** (`22,161,285` parameters; `C1=16, C2=8, B=128`) — compressible at runtime down to **`81.38 MiB` total GPU VRAM (`BF16w + INT4t` group-64)** — for **[thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini)** and zero-shot compatible across **[ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF](https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF)** (`IQ3_S`, `Q2_K_XL`, `IQ2_S`) with zero retraining!
 
-- **Full Codebase, Speculative Cascade Engine, v3 Tensor-Core Triton TurboQuant & Benchmarks:** [github.com/adybag14-cyber/Photon-unofficial](https://github.com/adybag14-cyber/Photon-unofficial)
-- **Research Paper (v2 Extreme Limits Edition):** [`paper/PHOTON_Unofficial_Paper.md`](paper/PHOTON_Unofficial_Paper.md) | [`paper/PHOTON_Unofficial_Paper.tex`](paper/PHOTON_Unofficial_Paper.tex)
+- **Full Codebase, 504 tok/s Cascades, 100M-Token Streaming, AST Snapping & v4 Triton TurboQuant:** [github.com/adybag14-cyber/Photon-unofficial](https://github.com/adybag14-cyber/Photon-unofficial)
+- **Research Paper (v3 Apogee Edition):** [`paper/PHOTON_Unofficial_Paper.md`](paper/PHOTON_Unofficial_Paper.md) | [`paper/PHOTON_Unofficial_Paper.tex`](paper/PHOTON_Unofficial_Paper.tex)
 
 ![Master RTX 4090 Pareto Frontier](figures/fig10_pareto_vram_speed_frontier.png)
 
 ---
 
-## v2 Extreme Limits Highlights (Verified Live on One Consumer RTX 4090)
+## v3 Apogee Highlights (Verified Live on One Consumer RTX 4090)
 
 | Milestone / Operating Point | Total GPU VRAM | Fixed CUDA KV | Prefill / Context | Verified Decode Throughput | Verified Score |
 |---|---:|---:|---|---:|---:|
 | Dense 64K Baseline (`UD-Q4_K_XL`, WDDM spill) | >24 GB | 12,000 MiB | WDDM CPU spill | `12.4 tok/s` | — |
 | **`IQ3_S` Direct PHOTON (`Q4_0` SWA-native)** | **10.70 GB** | **85.5 MiB** (`0.057 bpe@128K`) | **469 ms @ 128K (`273K tok/s`)** | `97.3–100.9 tok/s` | **7/7** |
 | **`IQ3_S` + `DSpark-Q4_0` (`198 MiB` draft, Pure Neural)** | **11.11 GB** | 304.0 MiB (`F16`) | `575 ms @ 64K` | `217.2` mean / **`273.4 tok/s`** peak | **4/4** |
-| **`IQ2_S` + `DSpark-Q8_0` (`Pure Neural`, `< 9 GB`!)** | **8.85 GB** | 304.0 MiB (`F16`) | `610 ms @ 64K` | `225.4` mean / **`293.7 tok/s`** peak | **5/5** |
-| **`IQ2_S` Hybrid Cascade (`Ngram-Mod -> DSpark-Q8_0`)** | **8.85 GB** | 304.0 MiB (`F16`) | `614 ms @ 64K` | **`264.7` mean / `384.3 tok/s` peak** | **5/5** |
-| **`IQ3_S` Hybrid Cascade (`Ngram-Mod -> DSpark-Q4_0`)** | **11.11 GB** | 304.0 MiB (`F16`) | `612 ms @ 64K` (`1.90 s` E2E!) | **`261.7` mean / `414.3 tok/s` peak!!** | **5/5** |
+| **`IQ2_S` Cascade + AST Snap (`m=128`, `< 9 GB`!)** | **8.90 GB** | 336.0 MiB (`F16`) | `761 ms @ 64K` | **`285.2` mean / `475.3 tok/s` peak** | **6/6** |
+| **`IQ3_S` Cascade + AST Snap (`m=128`, `INT4` Sidecar)** | **11.15 GB** | 336.0 MiB (`F16`) | `709 ms @ 64K` (`1.80 s` E2E!) | **`300.8` mean / `496.3` (`527.0`*) peak** | **6/6** |
+| **`IQ3_S` Cascade (`Ngram-Mod m=128 -> DSpark-Q4_0`)** | **11.11 GB** | 320.0 MiB (`F16`) | `590 ms @ 64K` (`1.57 s` E2E!) | **`290.0` mean / `504.1 tok/s` peak!!** | **5/5** |
 | **Multi-User `np=4` (`4× 64K` Concurrent)** | **11.50 GB** | 646.0 MiB (`161.5/slot`) | 4 simultaneous 64K users | **`242.5 agg tok/s`** decode | **4/4** |
-| **Live `16,000,000` (16M) Token Scaling** | ~12.4 GB | **85.5 MiB** (**`34,265×` KV cut!**) | **2.72 s Cold (`5.89M/s`) / `617 ms` Cached (`25.92M tok/s`!)** | `0.00047 eff bpe` (vs. `2.86 TB` FP16!) | **3/3** |
-| **Blind-Bridge 2-Hop (`64K–1M`) & Map-Reduce (`4K–128K`)** | 11.1–11.5 GB | `85.5–161.5 MiB/slot` | 16–21 ms cached 2-hop; 8.9 s 128K 8-depot sum | Solves `summarize_shipment` `3/3` + 128K `$624K` sum | **9/9** |
-| **v3 Tensor-Core Triton TurboQuant (`Hq=24, Hkv=8, d=128`)** | `3.88×–5.95×` less KV | `8.26 GB` @ 256K (`T2.5`) | **`0.561 ms` @ 256K (`1.90×` faster than `1,008 GB/s` FP16 SoL!)** | **`1,913 GB/s` eff. BW (`33.3×` vs. SDPA)** | `err=6.1e-5` |
-| **Ultra-Compact `INT4` Folded Sidecar** | **81.38 MiB** (`2.85×` cut!) | 304.0 MiB (`F16`) | `cos_k0 = 0.9943`, `0.59 ms` 64K lookup | **`370.8 tok/s` peak** live 64K verified | **4/4** |
-| **Track A `751.9M` `PhotonLM` RTX 4090 Training** | `4.96–5.17 GB` | Exact ACL 2026 `L=2` | **`61.8K tok/s` (`1.77×` Triton BF16)** / `55.5K` (`1.59×` FP8) | `-0.73 GB` VRAM in Dynamic FP8 | `ΔL=0.002` |
+| **Live `32M / 64M / 100,000,000` (100M!!) Tokens** | **12.4–13.9 GiB** (`nvidia-smi`!) | **85.5 MiB** (**`219,298×` cut!**) | **10.13 s Cold (`9.87M/s`) / `641 ms` Cached (`156.05M tok/s`!!)** | `0.000073 eff bpe` (`8,232×` full-state vs `17.88 TiB` FP16!) | **9/9** |
+| **2-Hop (`64K–1M`), Map-Reduce (`4K–128K`), & 1.57M Repo AST** | 11.1–11.5 GB | `85.5–512 MiB` | `16–21 ms` 2-hop; `8.88 s` 128K `$624K` sum; `392 ms` 1.57M index | `197–235 tok/s` live C++ refactor | **4/4, 4/4, 4/5** |
+| **v4 TC Triton `Turbo2-MSE` (`7.53×` VRAM, `6.5 GiB` @256K)** | `7.53×` less KV | `6.50 GiB` @ 256K (48L) | **`0.200 ms` @ 64K (`1.33×` SoL!) / `0.540 ms` @ 256K (`1.97×` SoL!!)** | **`1,989 GB/s` eff. BW (`34.2×` vs. SDPA)** | `err=6.1e-5` |
+| **v3 TC Triton `Turbo4-MSE` / `Turbo2.5-QJL` + `PhotonLM`** | `3.88×–5.95×` cut | `8.26–12.4 GiB` @256K | **`0.561 ms` (`1.90×` SoL) / `0.949 ms` (`1.12×` SoL)** | Wired live into `PhotonLM` (`0.995–0.9998` cos) | **10/10** |
+| **Ultra-Compact `INT4` Sidecar & Track A `752M` Training** | **81.38 MiB** / `4.96 GB` | Exact ACL 2026 `L=2` | **`61.8K tok/s` (`1.77×` Triton BF16)** / `55.5K` (`1.59×` FP8) | `cos_k0 = 0.9943`, `-0.73 GB` VRAM in FP8 | **PASS** |
 
-![Breaking 414.3 tok/s Decode](figures/fig6_extreme_decode_414tps.png)
-![16M Context Scaling and Multi-Hop/Map-Reduce](figures/fig7_16m_context_and_multihop.png)
+![Breaking 504.1 tok/s Decode](figures/fig6_extreme_decode_414tps.png)
+![100M Context Scaling and Algorithmic Frontiers](figures/fig7_16m_context_and_multihop.png)
 ![Beating the RTX 4090 Physical FP16 Roofline](figures/fig8_triton_turboquant_roofline.png)
 ![INT4 Sidecar & Track A 752M PhotonLM Training](figures/fig9_sidecar_int4_and_track_a_fp8.png)
 
@@ -84,7 +84,7 @@ cd Photon-unofficial
 huggingface-cli download Tdamre/Photon-Unofficial-Inkling-2-Mini inkling2_mini.photon.gguf --local-dir weights
 ```
 
-Run **414 tok/s Hybrid Cascade (`Ngram-Mod -> DSpark-Q4_0`)**, **16M-token streaming**, **2-Hop Agentic Re-Scanning**, or **Stratified L2 Map-Reduce**:
+Run **504 tok/s Hybrid Cascade (`Ngram-Mod m=128 -> DSpark-Q4_0`)**, **AST Code-Block Snapping**, **100M-token streaming**, **2-Hop Agentic Re-Scanning**, or **Stratified L2 Map-Reduce**:
 
 ```python
 from photon.speculative import PhotonSpeculativeEngine
@@ -96,19 +96,20 @@ eng = PhotonSpeculativeEngine(
     spec_type="ngram-mod,draft-dspark",
     spec_draft_n_max=7,
     spec_ngram_n=16,
-    spec_ngram_m=48,
-    n_ctx=2048,
-    kv_type_k="f16",          # 304 MiB fixed KV (or "q4_0" -> 85.5 MiB fixed KV!)
+    spec_ngram_m=128,
+    n_ctx=3072,
+    kv_type_k="f16",          # 336 MiB fixed KV (or "q4_0" -> 85.5 MiB fixed KV @ n_ctx=2048!)
     kv_type_v="f16",
     table_dtype="int4",       # 81.38 MiB total sidecar VRAM (or "fp8" -> 116.65 MiB)
     sidecar_half=True,
 )
 
-# 1. Fast 1-hop speculative decode (up to 414.3 tok/s at 64K-16M context!)
-text, metrics, cache = eng.generate(long_prompt, max_new_tokens=512, return_cache=True)
+# 1. Fast 1-hop speculative decode with AST code-block snapping (up to 504-527 tok/s at 64K!)
+text, metrics, cache = eng.generate(long_prompt, max_new_tokens=512, return_cache=True, snap_code_blocks=True)
 
-# 2. Instant cached Turn 2+ (0.0 ms re-compress -> up to 25.92M eff tok/s at 16M!)
-text2, m2 = eng.generate(followup_prompt, hierarchy_cache=cache)
+# 2. Ultra-compact 32M-100M live token hierarchy (13.88 GiB total GPU @ 100M, 156M eff tok/s cached!)
+ultra_cache = eng.build_ultra_hierarchy_cache(prefix_toks, body_tokens_int32_np)
+rec, _, scan_ms = eng.scan_ultra_hierarchy(ultra_cache, suffix_toks, query_toks)
 
 # 3. 2-Hop Agentic Multi-Hop Re-Scan (0/4 -> 4/4 on blind bridges up to 1M tokens!)
 text_mh, m_mh = eng.generate_multihop(blind_bridge_prompt, hierarchy_cache=cache)
@@ -122,17 +123,17 @@ text_mr, m_mr = eng.generate_stratified_mapreduce(global_audit_prompt, n_strata=
 ## Repository Contents
 
 - `inkling2_mini.photon.gguf` — Trained `84.55 MiB` FP32 PHOTON sidecar GGUF
-- `paper/PHOTON_Unofficial_Paper.md` & `paper/PHOTON_Unofficial_Paper.tex` — Full v2 Extreme Limits research paper
+- `paper/PHOTON_Unofficial_Paper.md` & `paper/PHOTON_Unofficial_Paper.tex` — Full v3 Apogee research paper
 - `figures/fig1..fig10_*.png` — All 10 publication-grade 300 DPI figures
-- `benchmarks/*.json` — Complete raw verified RTX 4090 telemetry logs (all 13 JSON suites covering 64K–16M scaling, 414 tok/s cascades, multi-user `np=4/8`, v3 Tensor-Core Triton TurboQuant roofline, Stratified L2 Map-Reduce, live 1.57M `llama.cpp` repo, INT4 sidecar, and Track A `752M` FP8/Triton BF16 training)
+- `benchmarks/*.json` — Complete raw verified RTX 4090 telemetry logs (all 17 JSON suites covering 64K–100M scaling, 504 tok/s cascades, AST code-block snapping, multi-user `np=4/8`, v3/v4 Tensor-Core Triton TurboQuant roofline, Stratified L2 Map-Reduce, live 1.57M `llama.cpp` repo, INT4 sidecar, and Track A `752M` FP8/Triton BF16 training)
 
 ---
 
 ## Citation
 
 ```bibtex
-@misc{adyba2026photonunofficialv2,
-  title  = {Unofficial PHOTON (v2 -- Extreme Limits Edition): Breaking 414 tok/s Decode, 16M-Token Single-GPU Context, and the RTX 4090 Physical FP16 Roofline on 26B Inkling-2-Mini},
+@misc{adyba2026photonunofficialv3,
+  title  = {Unofficial PHOTON (v3 -- Apogee Edition): Breaking 504 tok/s Decode, 100M-Token Single-GPU Context, and 1.97x Above the RTX 4090 Physical FP16 Roofline on 26B Inkling-2-Mini},
   author = {Adyba (adybag14-cyber / Tdamre)},
   year   = {2026},
   url    = {https://github.com/adybag14-cyber/Photon-unofficial}

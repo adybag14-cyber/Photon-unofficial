@@ -1,0 +1,94 @@
+{
+  "verify": {
+    "turbo4_fp8_qmma": {
+      "max_abs_err": 0.00630950927734375,
+      "cosine": 0.9988999366760254
+    },
+    "turbo2_mse_hmma": {
+      "max_abs_err": 6.103515625e-05,
+      "cosine": 0.9999998807907104
+    }
+  },
+  "best_fp8_cfg": {
+    "block_t": 64,
+    "num_splits": 32,
+    "num_warps": 4,
+    "num_stages": 3
+  },
+  "best_t2_cfg": {
+    "block_t": 128,
+    "num_splits": 128,
+    "num_warps": 4,
+    "num_stages": 2
+  },
+  "scaling": [
+    {
+      "T": 32768,
+      "fp16_kv_48L_mib": 6144.0,
+      "t4_kv_48L_mib": 1584.0,
+      "t2_kv_48L_mib": 816.0,
+      "fp16_sol_ms": 0.1332,
+      "sdpa_fp16_ms": 4.1,
+      "t4_hmma_ms": 0.3979,
+      "t4_fp8_qmma_ms": 0.3541,
+      "t2_mse_ms": 0.1371,
+      "t4_fp8_vs_sol_x": 0.38,
+      "t2_mse_vs_sol_x": 0.97,
+      "t4_fp8_vs_sdpa_x": 11.58,
+      "t2_mse_vs_sdpa_x": 29.9,
+      "t4_fp8_eff_gbs": 379.0,
+      "t2_mse_eff_gbs": 978.9
+    },
+    {
+      "T": 65536,
+      "fp16_kv_48L_mib": 12288.0,
+      "t4_kv_48L_mib": 3168.0,
+      "t2_kv_48L_mib": 1632.0,
+      "fp16_sol_ms": 0.2663,
+      "sdpa_fp16_ms": 3.8502,
+      "t4_hmma_ms": 0.2736,
+      "t4_fp8_qmma_ms": 0.2834,
+      "t2_mse_ms": 0.1996,
+      "t4_fp8_vs_sol_x": 0.94,
+      "t2_mse_vs_sol_x": 1.33,
+      "t4_fp8_vs_sdpa_x": 13.59,
+      "t2_mse_vs_sdpa_x": 19.29,
+      "t4_fp8_eff_gbs": 947.2,
+      "t2_mse_eff_gbs": 1344.8
+    },
+    {
+      "T": 131072,
+      "fp16_kv_48L_mib": 24576.0,
+      "t4_kv_48L_mib": 6336.0,
+      "t2_kv_48L_mib": 3264.0,
+      "fp16_sol_ms": 0.5326,
+      "sdpa_fp16_ms": 9.0629,
+      "t4_hmma_ms": 0.3863,
+      "t4_fp8_qmma_ms": 0.454,
+      "t2_mse_ms": 0.298,
+      "t4_fp8_vs_sol_x": 1.17,
+      "t2_mse_vs_sol_x": 1.79,
+      "t4_fp8_vs_sdpa_x": 19.96,
+      "t2_mse_vs_sdpa_x": 30.41,
+      "t4_fp8_eff_gbs": 1182.6,
+      "t2_mse_eff_gbs": 1801.7
+    },
+    {
+      "T": 262144,
+      "fp16_kv_48L_mib": 49152.0,
+      "t4_kv_48L_mib": 12672.0,
+      "t2_kv_48L_mib": 6528.0,
+      "fp16_sol_ms": 1.0652,
+      "sdpa_fp16_ms": 18.464,
+      "t4_hmma_ms": 0.6048,
+      "t4_fp8_qmma_ms": 0.854,
+      "t2_mse_ms": 0.5399,
+      "t4_fp8_vs_sol_x": 1.25,
+      "t2_mse_vs_sol_x": 1.97,
+      "t4_fp8_vs_sdpa_x": 21.62,
+      "t2_mse_vs_sdpa_x": 34.2,
+      "t4_fp8_eff_gbs": 1257.3,
+      "t2_mse_eff_gbs": 1988.8
+    }
+  ]
+}

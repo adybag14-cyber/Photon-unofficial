@@ -1,0 +1,205 @@
+{
+  "ast_64k_6task": {
+    "profiles": [
+      {
+        "config": "IQ3_S Cascade + AST Snap: Ngram-Mod(match=16, m=128) -> DSpark-Q4_0(n=7) [F16 KV]",
+        "cuda_kv_mib": 336.0,
+        "sidecar_vram_mib": 81.38,
+        "mean_6task_tps": 300.8,
+        "peak_6task_tps": 496.3,
+        "score_6task": "6/6",
+        "workloads": {
+          "code_refactor_64k": {
+            "prefill_ms": 1074.5,
+            "select_ms": 187.1,
+            "decode_tps": 236.4,
+            "out_tokens": 420,
+            "accept_pct": 64.3,
+            "total_ms": 2852.0,
+            "pass": true
+          },
+          "code_edit_64k": {
+            "prefill_ms": 707.6,
+            "select_ms": 38.3,
+            "decode_tps": 281.1,
+            "out_tokens": 357,
+            "accept_pct": 60.6,
+            "total_ms": 2018.0,
+            "pass": true
+          },
+          "math_finance_64k": {
+            "prefill_ms": 714.1,
+            "select_ms": 39.1,
+            "decode_tps": 176.3,
+            "out_tokens": 151,
+            "accept_pct": 54.8,
+            "total_ms": 1630.6,
+            "pass": true
+          },
+          "spec_table_64k": {
+            "prefill_ms": 714.8,
+            "select_ms": 37.3,
+            "decode_tps": 143.6,
+            "out_tokens": 169,
+            "accept_pct": 42.9,
+            "total_ms": 1957.8,
+            "pass": true
+          },
+          "ide_module_edit_64k": {
+            "prefill_ms": 709.0,
+            "select_ms": 30.4,
+            "decode_tps": 496.3,
+            "out_tokens": 509,
+            "accept_pct": 81.3,
+            "total_ms": 1802.9,
+            "pass": true
+          },
+          "ide_service_800t_64k": {
+            "prefill_ms": 719.5,
+            "select_ms": 26.4,
+            "decode_tps": 470.8,
+            "out_tokens": 1073,
+            "accept_pct": 73.4,
+            "total_ms": 3073.8,
+            "pass": true
+          }
+        }
+      },
+      {
+        "config": "IQ2_S Cascade + AST Snap: Ngram-Mod(match=16, m=128) -> DSpark-Q8_0(n=7) [F16 KV]",
+        "cuda_kv_mib": 336.0,
+        "sidecar_vram_mib": 81.38,
+        "mean_6task_tps": 285.2,
+        "peak_6task_tps": 475.3,
+        "score_6task": "6/6",
+        "workloads": {
+          "code_refactor_64k": {
+            "prefill_ms": 775.7,
+            "select_ms": 31.9,
+            "decode_tps": 238.4,
+            "out_tokens": 420,
+            "accept_pct": 64.4,
+            "total_ms": 2540.5,
+            "pass": true
+          },
+          "code_edit_64k": {
+            "prefill_ms": 751.7,
+            "select_ms": 36.3,
+            "decode_tps": 272.5,
+            "out_tokens": 357,
+            "accept_pct": 59.7,
+            "total_ms": 2117.4,
+            "pass": true
+          },
+          "math_finance_64k": {
+            "prefill_ms": 750.0,
+            "select_ms": 36.2,
+            "decode_tps": 183.8,
+            "out_tokens": 135,
+            "accept_pct": 51.7,
+            "total_ms": 1542.3,
+            "pass": true
+          },
+          "spec_table_64k": {
+            "prefill_ms": 758.1,
+            "select_ms": 39.4,
+            "decode_tps": 128.0,
+            "out_tokens": 176,
+            "accept_pct": 28.2,
+            "total_ms": 2187.4,
+            "pass": true
+          },
+          "ide_module_edit_64k": {
+            "prefill_ms": 761.2,
+            "select_ms": 39.0,
+            "decode_tps": 475.3,
+            "out_tokens": 514,
+            "accept_pct": 81.0,
+            "total_ms": 1910.2,
+            "pass": true
+          },
+          "ide_service_800t_64k": {
+            "prefill_ms": 781.6,
+            "select_ms": 30.6,
+            "decode_tps": 413.2,
+            "out_tokens": 1068,
+            "accept_pct": 67.9,
+            "total_ms": 3447.7,
+            "pass": true
+          }
+        }
+      }
+    ]
+  },
+  "ast_llamacpp_157m": {
+    "n_files": 221,
+    "repo_chars": 3955455,
+    "repo_tokens": 1572529,
+    "compress_ms": 392.1,
+    "peak_pytorch_mib": 318.0,
+    "score": "4/5",
+    "tasks": [
+      {
+        "task": "cuda_mmvq_limits",
+        "mode": "1-hop cached (AST snap)",
+        "scan_ms": 227.9,
+        "prefill_ms": 1273.9,
+        "eff_cached_tok_s": 1234451.0,
+        "decode_tps": 118.9,
+        "out_tokens": 160,
+        "total_ms": 2615.9,
+        "pass": false,
+        "preview": "The provided snippet is truncated and does not contain the body of `get_mmvq_mmid_max_batch_turing_plus`, so the exact integer limits for `GGML_TYPE_IQ2_S`, `GGML_TYPE_IQ3_S`, `GGML_TYPE_NVFP4`, and `GGML_TYPE_Q3_K` cann"
+      },
+      {
+        "task": "iswa_kv_architecture",
+        "mode": "1-hop cached (AST snap)",
+        "scan_ms": 61.2,
+        "prefill_ms": 1110.7,
+        "eff_cached_tok_s": 1415809.9,
+        "decode_tps": 177.9,
+        "out_tokens": 77,
+        "total_ms": 1587.2,
+        "pass": true,
+        "preview": "Based on the provided snippet, the two accessor methods called on `mem_other` (cast to `llama_kv_cache_iswa *`) are `get_base()` and `get_swa()`. The SWA enum constant passed when initializing the base non-SWA cache is `"
+      },
+      {
+        "task": "speculative_cascade_api",
+        "mode": "1-hop cached (AST snap)",
+        "scan_ms": 65.3,
+        "prefill_ms": 1134.0,
+        "eff_cached_tok_s": 1386753.2,
+        "decode_tps": 156.6,
+        "out_tokens": 73,
+        "total_ms": 1640.5,
+        "pass": true,
+        "preview": "Based on the provided repository snippet, the struct that defines `bool drafting`, `int32_t n_max`, and `llama_tokens * result` is `common_speculative_draft_params`.\n\nThe function that creates and returns `common_specula"
+      },
+      {
+        "task": "crossfile_2hop_vdr_macro",
+        "mode": "1-hop vs 2-hop (AST snap)",
+        "one_hop_pass": false,
+        "two_hop_pass": true,
+        "scan_ms": 104.8,
+        "prefill_ms": 2181.0,
+        "decode_tps": 93.8,
+        "out_tokens": 93,
+        "total_ms": 3444.1,
+        "pass": true,
+        "preview": "The macro returned inside `get_vdr_mmvq` for `GGML_TYPE_IQ2_S` is `VDR_IQ2_S_Q8_1_MMVQ`, and its `#define` definition is:\n\n```c\n#define VDR_IQ2_S_Q8_1_MMVQ 2\n```\n\nSo the exact integer value is **2**."
+      },
+      {
+        "task": "live_cpp_refactor_mmvq",
+        "mode": "1-hop cached (AST snap)",
+        "scan_ms": 63.4,
+        "prefill_ms": 1130.3,
+        "eff_cached_tok_s": 1391207.1,
+        "decode_tps": 197.1,
+        "out_tokens": 214,
+        "total_ms": 2257.8,
+        "pass": true,
+        "preview": "static constexpr __host__ __device__ int get_mmvq_mmid_max_batch_turing_plus(ggml_type type) {\n    switch (type) {\n        case GGML_TYPE_IQ2_S:   return 7;\n        case GGML_TYPE_IQ3_S:   return 6;\n        case GGML_TYP"
+      }
+    ]
+  }
+}

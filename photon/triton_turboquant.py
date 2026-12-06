@@ -16,9 +16,10 @@ with ZERO HBM materialization of FP16 K/V tensors!
 from __future__ import annotations
 
 import math
-from typing import Dict, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import torch
+import torch.nn.functional as F
 import triton
 import triton.language as tl
 
@@ -55,6 +56,22 @@ def pack_4bit(codes: torch.Tensor) -> torch.Tensor:
     assert d % 2 == 0
     c = (codes.to(torch.uint8) & 0xF).reshape(*orig[:-1], d // 2, 2)
     return (c[..., 0] | (c[..., 1] << 4)).contiguous()
+
+
+def unpack_2bit(packed: torch.Tensor) -> torch.Tensor:
+    """Unpack [..., D // 4] uint8 into [..., D] uint8 codes in [0..3]."""
+    orig = packed.shape
+    p = packed.unsqueeze(-1)
+    u = torch.cat([(p >> 0) & 3, (p >> 2) & 3, (p >> 4) & 3, (p >> 6) & 3], dim=-1)
+    return u.reshape(*orig[:-1], orig[-1] * 4)
+
+
+def unpack_4bit(packed: torch.Tensor) -> torch.Tensor:
+    """Unpack [..., D // 2] uint8 into [..., D] uint8 codes in [0..15]."""
+    orig = packed.shape
+    p = packed.unsqueeze(-1)
+    u = torch.cat([p & 0xF, (p >> 4) & 0xF], dim=-1)
+    return u.reshape(*orig[:-1], orig[-1] * 2)
 
 
 # ---------------------------------------------------------------------------
@@ -1138,12 +1155,196 @@ def _turbo25_qjl_tc_gqa_splitk_kernel(
     tl.store(MID_LSE + pid_b * stride_lb + h_ids * stride_lh + pid_s, lse_split, mask=g_mask)
 
 
+@triton.jit
+def _turbo2_mse_tc_gqa_splitk_kernel(
+    Q_ROT,
+    K_CODE, K_NORM,
+    V_CODE, V_NORM,
+    CENTROIDS_2B_F16,
+    MID_OUT, MID_LSE,
+    stride_qb, stride_qh,
+    stride_kb, stride_kh, stride_kt,
+    stride_nb, stride_nh, stride_nt,
+    stride_mb, stride_mh, stride_ms,
+    stride_lb, stride_lh,
+    T,
+    NUM_SPLITS: tl.constexpr,
+    GQA_RATIO: tl.constexpr,
+    SCALE_INV_SQRTD: tl.constexpr,
+    D: tl.constexpr,
+    BLOCK_T: tl.constexpr,
+):
+    """v4 Ada Tensor-Core GQA-Fused Bit-Packed Turbo2-MSE Kernel (68 B/tok/kv-head = 7.53x Real VRAM Cut!)."""
+    kv_h = tl.program_id(0)
+    pid_s = tl.program_id(1)
+    pid_b = tl.program_id(2)
+
+    chunk_t = (T + NUM_SPLITS - 1) // NUM_SPLITS
+    t_begin = pid_s * chunk_t
+    t_end = tl.minimum(t_begin + chunk_t, T)
+
+    offs_b2 = tl.arange(0, 32)
+    offs_g = tl.arange(0, 16)
+    g_mask = offs_g < GQA_RATIO
+    h_ids = kv_h * GQA_RATIO + offs_g
+
+    q_ptrs_base = Q_ROT + pid_b * stride_qb + h_ids[None, :] * stride_qh
+    q0 = tl.load(q_ptrs_base + (offs_b2[:, None] * 4 + 0), mask=g_mask[None, :], other=0.0).to(tl.float16)
+    q1 = tl.load(q_ptrs_base + (offs_b2[:, None] * 4 + 1), mask=g_mask[None, :], other=0.0).to(tl.float16)
+    q2 = tl.load(q_ptrs_base + (offs_b2[:, None] * 4 + 2), mask=g_mask[None, :], other=0.0).to(tl.float16)
+    q3 = tl.load(q_ptrs_base + (offs_b2[:, None] * 4 + 3), mask=g_mask[None, :], other=0.0).to(tl.float16)
+
+    k_base = pid_b * stride_kb + kv_h * stride_kh
+    n_base = pid_b * stride_nb + kv_h * stride_nh
+
+    m_i = tl.full([16], -1.0e9, dtype=tl.float32)
+    l_i = tl.zeros([16], dtype=tl.float32)
+    acc0 = tl.zeros([16, 32], dtype=tl.float32)
+    acc1 = tl.zeros([16, 32], dtype=tl.float32)
+    acc2 = tl.zeros([16, 32], dtype=tl.float32)
+    acc3 = tl.zeros([16, 32], dtype=tl.float32)
+
+    for t_start in range(t_begin, t_end, BLOCK_T):
+        offs_t = t_start + tl.arange(0, BLOCK_T)
+        t_mask = offs_t < t_end
+
+        kb = tl.load(K_CODE + k_base + offs_t[:, None] * stride_kt + offs_b2[None, :], mask=t_mask[:, None], other=0)
+        kn = tl.load(K_NORM + n_base + offs_t * stride_nt, mask=t_mask, other=0.0).to(tl.float32)
+
+        dots = tl.dot(tl.load(CENTROIDS_2B_F16 + (kb & 3).to(tl.int32), eviction_policy="evict_last"), q0, out_dtype=tl.float32)
+        dots = tl.dot(tl.load(CENTROIDS_2B_F16 + ((kb >> 2) & 3).to(tl.int32), eviction_policy="evict_last"), q1, acc=dots, out_dtype=tl.float32)
+        dots = tl.dot(tl.load(CENTROIDS_2B_F16 + ((kb >> 4) & 3).to(tl.int32), eviction_policy="evict_last"), q2, acc=dots, out_dtype=tl.float32)
+        dots = tl.dot(tl.load(CENTROIDS_2B_F16 + ((kb >> 6) & 3).to(tl.int32), eviction_policy="evict_last"), q3, acc=dots, out_dtype=tl.float32)
+
+        logits = tl.where(t_mask[:, None], dots * (kn * SCALE_INV_SQRTD)[:, None], -1.0e9)
+        m_new = tl.maximum(m_i, tl.max(logits, axis=0))
+        alpha = tl.exp(m_i - m_new)
+        p = tl.exp(logits - m_new[None, :])
+        l_i = l_i * alpha + tl.sum(p, axis=0)
+        m_i = m_new
+
+        vb = tl.load(V_CODE + k_base + offs_t[:, None] * stride_kt + offs_b2[None, :], mask=t_mask[:, None], other=0)
+        vn = tl.load(V_NORM + n_base + offs_t * stride_nt, mask=t_mask, other=0.0).to(tl.float32)
+        pw_t = tl.trans((p * vn[:, None]).to(tl.float16))
+
+        acc0 = tl.dot(pw_t, tl.load(CENTROIDS_2B_F16 + (vb & 3).to(tl.int32), eviction_policy="evict_last"), acc=acc0 * alpha[:, None], out_dtype=tl.float32)
+        acc1 = tl.dot(pw_t, tl.load(CENTROIDS_2B_F16 + ((vb >> 2) & 3).to(tl.int32), eviction_policy="evict_last"), acc=acc1 * alpha[:, None], out_dtype=tl.float32)
+        acc2 = tl.dot(pw_t, tl.load(CENTROIDS_2B_F16 + ((vb >> 4) & 3).to(tl.int32), eviction_policy="evict_last"), acc=acc2 * alpha[:, None], out_dtype=tl.float32)
+        acc3 = tl.dot(pw_t, tl.load(CENTROIDS_2B_F16 + ((vb >> 6) & 3).to(tl.int32), eviction_policy="evict_last"), acc=acc3 * alpha[:, None], out_dtype=tl.float32)
+
+    inv_l = 1.0 / tl.maximum(l_i, 1.0e-9)
+    lse_split = tl.where(l_i > 0.0, m_i + tl.log(l_i), -1.0e9)
+
+    m_ptrs = MID_OUT + pid_b * stride_mb + h_ids[:, None] * stride_mh + pid_s * stride_ms
+    tl.store(m_ptrs + (offs_b2[None, :] * 4 + 0), acc0 * inv_l[:, None], mask=g_mask[:, None])
+    tl.store(m_ptrs + (offs_b2[None, :] * 4 + 1), acc1 * inv_l[:, None], mask=g_mask[:, None])
+    tl.store(m_ptrs + (offs_b2[None, :] * 4 + 2), acc2 * inv_l[:, None], mask=g_mask[:, None])
+    tl.store(m_ptrs + (offs_b2[None, :] * 4 + 3), acc3 * inv_l[:, None], mask=g_mask[:, None])
+    tl.store(MID_LSE + pid_b * stride_lb + h_ids * stride_lh + pid_s, lse_split, mask=g_mask)
+
+
+@triton.jit
+def _turbo4_mse_fp8_tc_gqa_splitk_kernel(
+    Q_ROT_FP8, Q_SCALE,
+    K_CODE, K_NORM,
+    V_CODE, V_NORM,
+    CENTROIDS_4B_FP8,
+    MID_OUT, MID_LSE,
+    stride_qb, stride_qh,
+    stride_qsb,
+    stride_kb, stride_kh, stride_kt,
+    stride_nb, stride_nh, stride_nt,
+    stride_mb, stride_mh, stride_ms,
+    stride_lb, stride_lh,
+    T,
+    NUM_SPLITS: tl.constexpr,
+    GQA_RATIO: tl.constexpr,
+    C_INV_SCALE: tl.constexpr,
+    SCALE_INV_SQRTD: tl.constexpr,
+    D: tl.constexpr,
+    BLOCK_T: tl.constexpr,
+):
+    """v4 Ada SM_89 FP8 Tensor-Core (`QMMA.16832.F32.E4M3` @ 677 TFLOPS!) GQA-Fused Bit-Packed Turbo4-MSE Kernel!
+    Cuts register/SMEM operand size by 2x vs FP16 HMMA and doubles Tensor-Core throughput on RTX 4090!
+    """
+    kv_h = tl.program_id(0)
+    pid_s = tl.program_id(1)
+    pid_b = tl.program_id(2)
+
+    chunk_t = (T + NUM_SPLITS - 1) // NUM_SPLITS
+    t_begin = pid_s * chunk_t
+    t_end = tl.minimum(t_begin + chunk_t, T)
+
+    offs_b4 = tl.arange(0, 64)
+    offs_g = tl.arange(0, 16)
+    g_mask = offs_g < GQA_RATIO
+    h_ids = kv_h * GQA_RATIO + offs_g
+
+    q_ptrs_base = Q_ROT_FP8 + pid_b * stride_qb + h_ids[None, :] * stride_qh
+    q0 = tl.load(q_ptrs_base + (offs_b4[:, None] * 2 + 0), mask=g_mask[None, :], other=0.0)
+    q1 = tl.load(q_ptrs_base + (offs_b4[:, None] * 2 + 1), mask=g_mask[None, :], other=0.0)
+    q_sc = tl.load(Q_SCALE + pid_b * stride_qsb + h_ids, mask=g_mask, other=0.0)  # [16] fp32
+    k_factor = (q_sc * (C_INV_SCALE * SCALE_INV_SQRTD))[None, :]  # [1, 16]
+
+    k_base = pid_b * stride_kb + kv_h * stride_kh
+    n_base = pid_b * stride_nb + kv_h * stride_nh
+
+    m_i = tl.full([16], -1.0e9, dtype=tl.float32)
+    l_i = tl.zeros([16], dtype=tl.float32)
+    acc0 = tl.zeros([16, 64], dtype=tl.float32)
+    acc1 = tl.zeros([16, 64], dtype=tl.float32)
+
+    for t_start in range(t_begin, t_end, BLOCK_T):
+        offs_t = t_start + tl.arange(0, BLOCK_T)
+        t_mask = offs_t < t_end
+
+        kb = tl.load(K_CODE + k_base + offs_t[:, None] * stride_kt + offs_b4[None, :], mask=t_mask[:, None], other=0)
+        kn = tl.load(K_NORM + n_base + offs_t * stride_nt, mask=t_mask, other=0.0).to(tl.float32)
+
+        k0 = tl.load(CENTROIDS_4B_FP8 + (kb & 15).to(tl.int32), eviction_policy="evict_last")
+        k1 = tl.load(CENTROIDS_4B_FP8 + ((kb >> 4) & 15).to(tl.int32), eviction_policy="evict_last")
+
+        # 677 TFLOPS FP8 QMMA Tensor Core dot product with full FP32 accumulation!
+        dots = tl.dot(k0, q0, out_dtype=tl.float32)
+        dots = tl.dot(k1, q1, acc=dots, out_dtype=tl.float32)
+        logits = tl.where(t_mask[:, None], dots * (kn[:, None] * k_factor), -1.0e9)
+
+        m_new = tl.maximum(m_i, tl.max(logits, axis=0))
+        alpha = tl.exp(m_i - m_new)
+        p = tl.exp(logits - m_new[None, :])
+        l_i = l_i * alpha + tl.sum(p, axis=0)
+        m_i = m_new
+
+        vb = tl.load(V_CODE + k_base + offs_t[:, None] * stride_kt + offs_b4[None, :], mask=t_mask[:, None], other=0)
+        vn = tl.load(V_NORM + n_base + offs_t * stride_nt, mask=t_mask, other=0.0).to(tl.float32)
+        pw = p * vn[:, None]  # [BLOCK_T, 16] fp32
+        # Scale pw into FP8 E4M3 dynamic range per block!
+        pw_max = tl.maximum(tl.max(pw, axis=0), 1.0e-8)  # [16]
+        pw_inv = 240.0 / pw_max
+        pw_fp8_t = tl.trans((pw * pw_inv[None, :]).to(tl.float8e4nv))  # [16, BLOCK_T] fp8e4m3fn
+        v_resc = (pw_max * (C_INV_SCALE / 240.0))[:, None]  # [16, 1]
+
+        v0 = tl.load(CENTROIDS_4B_FP8 + (vb & 15).to(tl.int32), eviction_policy="evict_last")
+        v1 = tl.load(CENTROIDS_4B_FP8 + ((vb >> 4) & 15).to(tl.int32), eviction_policy="evict_last")
+
+        acc0 = acc0 * alpha[:, None] + tl.dot(pw_fp8_t, v0, out_dtype=tl.float32) * v_resc
+        acc1 = acc1 * alpha[:, None] + tl.dot(pw_fp8_t, v1, out_dtype=tl.float32) * v_resc
+
+    inv_l = 1.0 / tl.maximum(l_i, 1.0e-9)
+    lse_split = tl.where(l_i > 0.0, m_i + tl.log(l_i), -1.0e9)
+
+    m_ptrs = MID_OUT + pid_b * stride_mb + h_ids[:, None] * stride_mh + pid_s * stride_ms
+    tl.store(m_ptrs + (offs_b4[None, :] * 2 + 0), acc0 * inv_l[:, None], mask=g_mask[:, None])
+    tl.store(m_ptrs + (offs_b4[None, :] * 2 + 1), acc1 * inv_l[:, None], mask=g_mask[:, None])
+    tl.store(MID_LSE + pid_b * stride_lb + h_ids * stride_lh + pid_s, lse_split, mask=g_mask)
+
+
 class TritonPackedTurboQuantAttention:
     """True bit-packed GPU TurboQuant KV Cache + Fused Triton Decode Attention for d=128 GQA."""
 
     def __init__(self, head_dim: int = 128, mode: str = "turbo2.5_qjl", device: str = "cuda", seed: int = 2026):
         assert head_dim == 128, "Fused Triton kernel specialized for d=128 (Inkling-2-Mini / Llama-3 / Qwen3)"
-        assert mode in ("turbo2.5_qjl", "turbo4_mse")
+        assert mode in ("turbo2_mse", "turbo2.5_qjl", "turbo4_mse")
         self.d = head_dim
         self.mode = mode
         self.device = torch.device(device)
@@ -1163,10 +1364,12 @@ class TritonPackedTurboQuantAttention:
         self.R_v = fwht(fwht(eye * self.sign1_v) * self.sign2_v).contiguous()
         self.R_v_inv = self.R_v.T.contiguous()  # orthonormal inverse: R_v^{-1} == R_v^T!
 
-        bits = 2 if mode == "turbo2.5_qjl" else 4
+        bits = 2 if mode in ("turbo2_mse", "turbo2.5_qjl") else 4
         c = torch.tensor(LLOYD_MAX_NORMAL[bits], device=self.device, dtype=torch.float32) / math.sqrt(head_dim)
         self.centroids = c
         self.centroids_f16 = c.to(torch.float16).contiguous()
+        self._fp8_c_scale = 240.0 / float(c.abs().max().item())
+        self.centroids_fp8 = (c * self._fp8_c_scale).to(torch.float8_e4m3fn).contiguous()
         self.boundaries = 0.5 * (c[:-1] + c[1:])
         self._scratch: Dict[Tuple[int, int, int], Tuple[torch.Tensor, torch.Tensor, torch.Tensor]] = {}
 
@@ -1222,6 +1425,13 @@ class TritonPackedTurboQuantAttention:
                 "v_code": pack_2bit(v_idx),
                 "v_norm": vn.squeeze(-1).to(torch.float16).contiguous(),
             }
+        elif self.mode == "turbo2_mse":
+            return {
+                "k_code": pack_2bit(k_idx),
+                "k_norm": kn.squeeze(-1).to(torch.float16).contiguous(),
+                "v_code": pack_2bit(v_idx),
+                "v_norm": vn.squeeze(-1).to(torch.float16).contiguous(),
+            }
         else:
             return {
                 "k_code": pack_4bit(k_idx),
@@ -1243,6 +1453,7 @@ class TritonPackedTurboQuantAttention:
         num_splits: int = 32,
         use_gqa_fused: bool = True,
         use_tensor_core: bool = True,
+        use_fp8_tc: bool = False,
         use_reg_lut: bool = False,
         num_warps: int = 4,
         num_stages: int = 2,
@@ -1263,7 +1474,7 @@ class TritonPackedTurboQuantAttention:
         q2d = q.squeeze(2).float().contiguous()  # [B, Hq, 128]
         q_rot = self._rot_k(q2d).contiguous()
 
-        splits = num_splits if T >= 1024 else 1
+        splits = num_splits if T >= 1024 else (2 if (self.mode == "turbo2_mse" or (use_tensor_core and use_gqa_fused and 1 <= gqa_ratio <= 16)) else 1)
         if splits > 1:
             # Ensure power-of-2 splits for Triton Stage-2 reduction kernel
             splits = 1 << (splits - 1).bit_length()
@@ -1291,6 +1502,53 @@ class TritonPackedTurboQuantAttention:
                         GQA_RATIO=gqa_ratio,
                         SCALE_INV_SQRTD=1.0 / math.sqrt(D),
                         QJL_COEFF=math.sqrt(math.pi / 2.0) / float(D),
+                        D=D,
+                        BLOCK_T=block_t,
+                        num_warps=num_warps,
+                        num_stages=num_stages,
+                    )
+                elif self.mode == "turbo2_mse":
+                    _turbo2_mse_tc_gqa_splitk_kernel[grid](
+                        q_rot,
+                        packed["k_code"], packed["k_norm"],
+                        packed["v_code"], packed["v_norm"],
+                        self.centroids_f16,
+                        mid_out, mid_lse,
+                        q_rot.stride(0), q_rot.stride(1),
+                        packed["k_code"].stride(0), packed["k_code"].stride(1), packed["k_code"].stride(2),
+                        packed["k_norm"].stride(0), packed["k_norm"].stride(1), packed["k_norm"].stride(2),
+                        mid_out.stride(0), mid_out.stride(1), mid_out.stride(2),
+                        mid_lse.stride(0), mid_lse.stride(1),
+                        T,
+                        NUM_SPLITS=splits,
+                        GQA_RATIO=gqa_ratio,
+                        SCALE_INV_SQRTD=1.0 / math.sqrt(D),
+                        D=D,
+                        BLOCK_T=block_t,
+                        num_warps=num_warps,
+                        num_stages=num_stages,
+                    )
+                elif use_fp8_tc:
+                    q_amax = q_rot.abs().amax(dim=-1, keepdim=True).clamp(min=1e-8)
+                    q_scale = (q_amax.squeeze(-1) / 240.0).contiguous()  # [B, Hq]
+                    q_fp8 = (q_rot * (240.0 / q_amax)).to(torch.float8_e4m3fn).contiguous()
+                    _turbo4_mse_fp8_tc_gqa_splitk_kernel[grid](
+                        q_fp8, q_scale,
+                        packed["k_code"], packed["k_norm"],
+                        packed["v_code"], packed["v_norm"],
+                        self.centroids_fp8,
+                        mid_out, mid_lse,
+                        q_fp8.stride(0), q_fp8.stride(1),
+                        q_scale.stride(0),
+                        packed["k_code"].stride(0), packed["k_code"].stride(1), packed["k_code"].stride(2),
+                        packed["k_norm"].stride(0), packed["k_norm"].stride(1), packed["k_norm"].stride(2),
+                        mid_out.stride(0), mid_out.stride(1), mid_out.stride(2),
+                        mid_lse.stride(0), mid_lse.stride(1),
+                        T,
+                        NUM_SPLITS=splits,
+                        GQA_RATIO=gqa_ratio,
+                        C_INV_SCALE=1.0 / self._fp8_c_scale,
+                        SCALE_INV_SQRTD=1.0 / math.sqrt(D),
                         D=D,
                         BLOCK_T=block_t,
                         num_warps=num_warps,
@@ -1347,6 +1605,53 @@ class TritonPackedTurboQuantAttention:
                         D=D,
                         BLOCK_T=block_t,
                         num_warps=num_warps,
+                    )
+                elif self.mode == "turbo2_mse":
+                    _turbo2_mse_tc_gqa_splitk_kernel[grid](
+                        q_rot,
+                        packed["k_code"], packed["k_norm"],
+                        packed["v_code"], packed["v_norm"],
+                        self.centroids_f16,
+                        mid_out, mid_lse,
+                        q_rot.stride(0), q_rot.stride(1),
+                        packed["k_code"].stride(0), packed["k_code"].stride(1), packed["k_code"].stride(2),
+                        packed["k_norm"].stride(0), packed["k_norm"].stride(1), packed["k_norm"].stride(2),
+                        mid_out.stride(0), mid_out.stride(1), mid_out.stride(2),
+                        mid_lse.stride(0), mid_lse.stride(1),
+                        T,
+                        NUM_SPLITS=splits,
+                        GQA_RATIO=gqa_ratio,
+                        SCALE_INV_SQRTD=1.0 / math.sqrt(D),
+                        D=D,
+                        BLOCK_T=block_t,
+                        num_warps=num_warps,
+                        num_stages=num_stages,
+                    )
+                elif use_fp8_tc:
+                    q_amax = q_rot.abs().amax(dim=-1, keepdim=True).clamp(min=1e-8)
+                    q_scale = (q_amax.squeeze(-1) / 240.0).contiguous()  # [B, Hq]
+                    q_fp8 = (q_rot * (240.0 / q_amax)).to(torch.float8_e4m3fn).contiguous()
+                    _turbo4_mse_fp8_tc_gqa_splitk_kernel[grid](
+                        q_fp8, q_scale,
+                        packed["k_code"], packed["k_norm"],
+                        packed["v_code"], packed["v_norm"],
+                        self.centroids_fp8,
+                        mid_out, mid_lse,
+                        q_fp8.stride(0), q_fp8.stride(1),
+                        q_scale.stride(0),
+                        packed["k_code"].stride(0), packed["k_code"].stride(1), packed["k_code"].stride(2),
+                        packed["k_norm"].stride(0), packed["k_norm"].stride(1), packed["k_norm"].stride(2),
+                        mid_out.stride(0), mid_out.stride(1), mid_out.stride(2),
+                        mid_lse.stride(0), mid_lse.stride(1),
+                        T,
+                        NUM_SPLITS=splits,
+                        GQA_RATIO=gqa_ratio,
+                        C_INV_SCALE=1.0 / self._fp8_c_scale,
+                        SCALE_INV_SQRTD=1.0 / math.sqrt(D),
+                        D=D,
+                        BLOCK_T=block_t,
+                        num_warps=num_warps,
+                        num_stages=num_stages,
                     )
                 else:
                     c_pos = self.centroids[8:].tolist()  # 8 positive magnitudes M0..M7!
@@ -1475,3 +1780,104 @@ class TritonPackedTurboQuantAttention:
 
         # Single O(d log d) inverse Hadamard on the final 1-token output (microseconds!)
         return self._inv_rot_v(out_rot).unsqueeze(2).to(q.dtype)
+
+    @torch.no_grad()
+    def dequantize_kv(self, packed: Dict[str, torch.Tensor]) -> Tuple[torch.Tensor, torch.Tensor]:
+        """Dequantize packed K/V back to float32 [B, Hkv, T, 128] (used for multi-token causal prefill)."""
+        if self.mode == "turbo4_mse":
+            k_idx = unpack_4bit(packed["k_code"]).long()
+            v_idx = unpack_4bit(packed["v_code"]).long()
+        else:
+            k_idx = unpack_2bit(packed["k_code"]).long()
+            v_idx = unpack_2bit(packed["v_code"]).long()
+        k_hat = self._inv_rot_k(self.centroids[k_idx]) * packed["k_norm"].float().unsqueeze(-1)
+        v_hat = self._inv_rot_v(self.centroids[v_idx]) * packed["v_norm"].float().unsqueeze(-1)
+        return k_hat, v_hat
+
+
+class TritonPackedKVCache:
+    """Drop-in bit-packed GPU KV cache backed by Ada Tensor-Core GQA-Fused Triton TurboQuant kernels.
+
+    Compatible with `PhotonLM` (`photon/core.py` `LlamaBlock.forward` & `PhotonLM.generate(triton_turbo_mode=...)`).
+    Stores true bit-packed uint8 + FP16-norm tensors natively at Hkv (no GQA head duplication!),
+    giving 3.88x (`turbo4_mse`), 5.95x (`turbo2.5_qjl`), or 7.53x (`turbo2_mse`) real GPU VRAM reduction
+    per KV head and running live fused Triton FlashDecoding on every autoregressive decode step (`Tq == 1`).
+    """
+
+    supports_native_gqa: bool = True
+
+    def __init__(
+        self,
+        num_layers: int,
+        head_dim: int = 128,
+        mode: str = "turbo4_mse",
+        device: str | torch.device = "cuda",
+        seed: int = 1000,
+    ) -> None:
+        assert head_dim == 128, "TritonPackedKVCache kernels target head_dim=128."
+        self.num_layers = num_layers
+        self.head_dim = head_dim
+        self.mode = mode
+        self.device = torch.device(device)
+        self.engines = [
+            TritonPackedTurboQuantAttention(head_dim=head_dim, mode=mode, device=self.device, seed=seed + i)
+            for i in range(num_layers)
+        ]
+        self.layers: List[Optional[Dict[str, torch.Tensor]]] = [None] * num_layers
+        self._seq_len = 0
+
+    @property
+    def seq_len(self) -> int:
+        return self._seq_len
+
+    def memory_bytes(self) -> int:
+        """Exact physical GPU bytes allocated across all bit-packed KV tensors."""
+        total = 0
+        for state in self.layers:
+            if state is not None:
+                total += TritonPackedTurboQuantAttention.allocated_bytes(state)
+        return total
+
+    @torch.no_grad()
+    def append_and_attend(
+        self,
+        layer_idx: int,
+        q: torch.Tensor,       # [B, Hq, Tq, 128]
+        k_new: torch.Tensor,   # [B, Hkv, T_new, 128] (native GQA, unrepeated!)
+        v_new: torch.Tensor,   # [B, Hkv, T_new, 128]
+        is_causal: bool = True,
+    ) -> torch.Tensor:
+        eng = self.engines[layer_idx]
+        new_packed = eng.quantize_pack_kv(k_new, v_new)
+        if self.layers[layer_idx] is None:
+            self.layers[layer_idx] = new_packed
+        else:
+            prev = self.layers[layer_idx]
+            assert prev is not None
+            self.layers[layer_idx] = {
+                key: torch.cat([prev[key], new_packed[key]], dim=2).contiguous()
+                for key in new_packed
+            }
+        state = self.layers[layer_idx]
+        assert state is not None
+        if layer_idx == 0:
+            self._seq_len = int(state["k_code"].shape[2])
+
+        Tq = q.shape[2]
+        if Tq == 1:
+            return eng.decode_attention(q, state, block_t=64, num_splits=32, use_gqa_fused=True, use_tensor_core=True)
+
+        # Multi-token prefill: dequantize packed slice and run causal GQA SDPA
+        k_hat, v_hat = eng.dequantize_kv(state)
+        n_rep = q.shape[1] // k_hat.shape[1]
+        if n_rep > 1:
+            k_hat = k_hat.repeat_interleave(n_rep, dim=1)
+            v_hat = v_hat.repeat_interleave(n_rep, dim=1)
+        Tk = k_hat.shape[2]
+        if is_causal and Tk > Tq:
+            past = Tk - Tq
+            mask = torch.ones((Tq, Tk), device=q.device, dtype=torch.bool).tril(diagonal=past)
+            out = F.scaled_dot_product_attention(q.float(), k_hat, v_hat, attn_mask=mask)
+        else:
+            out = F.scaled_dot_product_attention(q.float(), k_hat, v_hat, is_causal=is_causal)
+        return out.to(q.dtype)

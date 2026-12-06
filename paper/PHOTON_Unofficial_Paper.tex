@@ -14,7 +14,7 @@
   citecolor=teal!70!black
 }
 
-\title{\textbf{Unofficial PHOTON (v2 -- Extreme Limits Edition): Breaking 414~tok/s Decode, 16M-Token Single-GPU Context, and the RTX~4090 Physical FP16 Roofline on 26B Inkling-2-Mini}}
+\title{\textbf{Unofficial PHOTON (v3 -- Apogee Edition): Breaking 504~tok/s Decode, 100M-Token Single-GPU Context, and 1.97$\times$ Above the RTX~4090 Physical FP16 Roofline on 26B Inkling-2-Mini}}
 \author{
   Adyba (\texttt{adybag14-cyber} / \texttt{Tdamre}) \\
   \small Code: \url{https://github.com/adybag14-cyber/Photon-unofficial} \\
@@ -26,18 +26,18 @@
 \maketitle
 
 \begin{abstract}
-Standard autoregressive Transformers incur $\mathcal{O}(T^2)$ prefill latency and $\mathcal{O}(T)$ Key-Value (KV) cache growth, collapsing to 12.4~tok/s (via Windows WDDM PCIe spillover) at 64K context on a 26B-parameter model on a single 24~GB RTX~4090. Building on Fujitsu's ACL 2026 \textsc{PHOTON} architecture (\texttt{arXiv:2512.20687}) and community adaptations for frozen GGUF weights, we push \textbf{Unofficial PHOTON} to its physical and algorithmic limits across two unified tracks on one RTX~4090 (SM\_89, 1,008~GB/s GDDR6X):
-(1) \textbf{Track~A} implements a paper-faithful PyTorch \texttt{PhotonLM} (\texttt{HierGen}/\texttt{RecGen}, Theorem~B.6 exactness $0.00\times 10^0$) composed with Google \textbf{TurboQuant} (\texttt{arXiv:2504.19874}) down to \textbf{0.039--0.121~eff~bpe} at 100\% agreement; custom \textbf{v3 Ada Tensor-Core (\texttt{tl.dot} HMMA) GQA-fused bit-packed Triton TurboQuant} kernels (\texttt{max\_abs\_err} $= 6.10\times 10^{-5}$, $\cos=1.000000$) that \textbf{shatter the RTX~4090 1,008~GB/s physical FP16 speed-of-light} on \emph{both} \texttt{Turbo4-MSE} (\textbf{0.331~ms @ 128K} $=1.61\times$ SoL; \textbf{0.561~ms @ 256K} $=1.90\times$ SoL, \textbf{1,913~GB/s} eff.\ BW, \textbf{33.3$\times$} vs.\ SDPA, 3.88$\times$ VRAM cut) and \texttt{Turbo2.5-QJL} (\textbf{0.497~ms @ 128K} $=1.07\times$ SoL; \textbf{0.949~ms @ 256K} $=1.12\times$ SoL, 1,132~GB/s eff.\ BW, 5.95$\times$ VRAM cut); plus \textbf{1.77$\times$} training speedup (\texttt{61.8K~tok/s}) on a 751.9M \texttt{PhotonLM} via compiled Triton BF16 (and 1.59$\times$ / $-0.73$~GB VRAM via Dynamic FP8).
-(2) \textbf{Track~B} pairs our \textbf{84.55~MiB FP32 \texttt{.photon.gguf} sidecar} (compressed to \textbf{81.38~MiB total GPU VRAM} via group-64 INT4 folded tables, 2.85$\times$ cut, 4/4 verified at 370.8~tok/s) with zero-shot transfer onto compact looped-MoE quants (\texttt{IQ3\_S} 10.50~GB, \texttt{IQ2\_S} 8.05~GB), custom \textbf{198~MiB \texttt{DSpark-Q4\_0}}, and native C++ \textbf{\texttt{ngram-mod} $\to$ \texttt{draft-dspark} Hybrid Cascades}: breaking \textbf{414.3~tok/s peak} (\textbf{261.7~tok/s} 5-task mean, 5/5 verified) on \texttt{IQ3\_S} in 11.1~GB VRAM and \textbf{384.3~tok/s peak} (\textbf{264.7~tok/s} mean, 5/5) on \texttt{IQ2\_S} in \textbf{8.85~GB total VRAM}, scaling live single-GPU context to \textbf{16,000,000 tokens} (\textbf{2.86~TB} dense FP16 equivalent $\to$ 85.5~MiB fixed KV, \textbf{34,265$\times$} compression, 0.00047~eff~bpe, \textbf{25.92M~eff~tok/s} cached TTFT, 3/3 pass), serving 4 concurrent 64K users at \textbf{242.5~agg~tok/s}, and closing multi-hop (\textbf{0/4 $\to$ 4/4} up to 1M) and global summarization/counting gaps (\textbf{0/4 $\to$ 4/4}, including 128K 8-depot exact summation) via 2-Hop Agentic Re-Scanning and Stratified L2 Map-Reduce.
+Standard autoregressive Transformers incur $\mathcal{O}(T^2)$ prefill latency and $\mathcal{O}(T)$ Key-Value (KV) cache growth, collapsing to 12.4~tok/s (via Windows WDDM PCIe spillover) at 64K context on a 26B-parameter model on a single 24~GB RTX~4090. Building on Fujitsu's ACL 2026 \textsc{PHOTON} architecture (\texttt{arXiv:2512.20687}) and community adaptations for frozen GGUF weights, we push \textbf{Unofficial PHOTON} to its physical and algorithmic apogee across two unified tracks on one RTX~4090 (SM\_89, 1,008~GB/s GDDR6X):
+(1) \textbf{Track~A} implements a paper-faithful PyTorch \texttt{PhotonLM} (\texttt{HierGen}/\texttt{RecGen}, Theorem~B.6 exactness $0.00\times 10^0$) wired directly to our custom \textbf{v3/v4 Ada Tensor-Core (\texttt{tl.dot} HMMA) GQA-fused bit-packed Triton Google TurboQuant} (\texttt{arXiv:2504.19874}) via native-GQA \texttt{TritonPackedKVCache} (10/10 GPU tests pass; $\cos=0.9954$--$0.9998$). All three HMMA bit-packed kernels (\texttt{max\_abs\_err} $= 6.10\times 10^{-5}$, $\cos=1.000000$) \textbf{shatter the RTX~4090 1,008~GB/s physical FP16 speed-of-light}, led by \textbf{v4 \texttt{Turbo2-MSE}} (7.53$\times$ real VRAM cut; 6.50~GiB for 48L @ 256K), which beats FP16 SoL starting at \textbf{64K (0.200~ms $=1.33\times$ SoL)} and reaches \textbf{0.540~ms @ 256K ($1.97\times$ SoL, 1,989~GB/s eff.\ BW, 34.2$\times$ vs.\ SDPA)}, alongside \texttt{Turbo4-MSE} (0.561~ms $=1.90\times$ SoL) and \texttt{Turbo2.5-QJL} (0.949~ms $=1.12\times$ SoL), plus \textbf{1.77$\times$} training speedup (\texttt{61.8K~tok/s}) on a 751.9M \texttt{PhotonLM}.
+(2) \textbf{Track~B} pairs our \textbf{84.55~MiB FP32 \texttt{.photon.gguf} sidecar} (compressed to \textbf{81.38~MiB total GPU VRAM} via group-64 INT4 folded tables) with zero-shot transfer onto compact looped-MoE quants (\texttt{IQ3\_S} 10.50~GB, \texttt{IQ2\_S} 8.05~GB), custom \textbf{198~MiB \texttt{DSpark-Q4\_0}}, native C++ \textbf{\texttt{ngram-mod(16,128)} $\to$ \texttt{draft-dspark(7)} Hybrid Cascades}, and \textbf{AST / Code-Block Boundary Span Snapping}: breaking \textbf{504.1~tok/s peak} (5/5 verified; \textbf{527.0~tok/s} AST @ $n_{\mathrm{ctx}}=2560$; \textbf{300.8~tok/s} 6-task mean, 6/6) on \texttt{IQ3\_S} and \textbf{475.3~tok/s peak} (\textbf{285.2~tok/s} mean, 6/6) on \texttt{IQ2\_S} inside \textbf{8.9~GB total VRAM}; scaling live single-GPU context to \textbf{32M, 64M, and 100,000,000 (100M!) tokens} (\textbf{17.88~TiB} dense FP16 $=228.9\times$ H100 $\to$ 85.5~MiB fixed KV, \textbf{219,298$\times$} KV cut, 0.000073~eff~bpe, \textbf{8,232$\times$} full-state cut inside \textbf{13.88~GiB total GPU} via \texttt{nvidia-smi}, \textbf{156.05M~eff~tok/s} cached TTFT, 9/9 pass); serving 4 concurrent 64K users at \textbf{242.5~agg~tok/s}; closing blind multi-hop (4/4) and holistic Map-Reduce summarization/summation (4/4); and quadrupling live 1.57M-token real \texttt{llama.cpp} C++/CUDA codebase accuracy (\textbf{1/5 $\to$ 4/5 = 80\%}).
 \end{abstract}
 
 \section{Introduction}
-Deploying 26B-parameter models over 64K--16M contexts on 12--24~GB consumer GPUs faces quadratic $\mathcal{O}(T^2)$ prefill compute, linear $\mathcal{O}(T)$ KV memory growth (12~GB at 64K; 2.86~TB at 16M in FP16 for 48-layer \texttt{Inkling-2-Mini}), and memory-bandwidth-bound autoregressive decode ($\le 100$~tok/s). We demonstrate that multiplying four orthogonal axes---\emph{token-axis hierarchical compression} (\textsc{PHOTON}~\cite{photon2026}), \emph{precision-axis bit-packed KV quantization} (GGML \texttt{Q8\_0}/\texttt{Q5\_0}/\texttt{Q4\_0} and Tensor-Core Google TurboQuant~\cite{turboquant2025}), \emph{weight-axis looped-MoE compression} (\texttt{GSQ-RCO} \texttt{IQ3\_S}/\texttt{IQ2\_S}~\cite{gsq2026,rco2026}), and \emph{decode-axis hybrid speculative cascades} (\texttt{ngram-mod} $\to$ \texttt{DSpark-Q4\_0})---simultaneously breaks the 400~tok/s decode barrier, the 16M-token single-GPU context barrier, and the 1,008~GB/s physical FP16 attention roofline on a single consumer RTX~4090.
+Deploying 26B-parameter models over 64K--100M contexts on 12--24~GB consumer GPUs faces quadratic $\mathcal{O}(T^2)$ prefill compute, linear $\mathcal{O}(T)$ KV memory growth (12~GB at 64K; 17.88~TiB at 100M in FP16 for 48-layer \texttt{Inkling-2-Mini}), and memory-bandwidth-bound autoregressive decode ($\le 100$~tok/s). We demonstrate that multiplying four orthogonal axes---\emph{token-axis hierarchical compression} (\textsc{PHOTON}~\cite{photon2026}), \emph{precision-axis bit-packed KV quantization} (GGML \texttt{Q8\_0}/\texttt{Q5\_0}/\texttt{Q4\_0} and Tensor-Core Google TurboQuant~\cite{turboquant2025}), \emph{weight-axis looped-MoE compression} (\texttt{GSQ-RCO} \texttt{IQ3\_S}/\texttt{IQ2\_S}~\cite{gsq2026,rco2026}), and \emph{decode-axis hybrid speculative cascades with AST code-block snapping} (\texttt{ngram-mod(16,128)} $\to$ \texttt{DSpark-Q4\_0})---simultaneously breaks the 500~tok/s decode barrier, the 100M-token single-GPU context barrier, and the 1,008~GB/s physical FP16 attention roofline on a single consumer RTX~4090.
 
 \begin{figure*}[t]
   \centering
   \includegraphics[width=\textwidth]{figures/fig10_pareto_vram_speed_frontier.png}
-  \caption{Master RTX~4090 VRAM vs.\ verified 64K decode Pareto frontier on 26B \texttt{Inkling-2-Mini}. Unofficial PHOTON + Hybrid Speculative Cascades shift 64K inference from WDDM CPU spill (12.4~tok/s) to \textbf{384.3~tok/s in 8.85~GB} (\texttt{IQ2\_S}) and \textbf{414.3~tok/s in 11.1~GB} (\texttt{IQ3\_S}).}
+  \caption{Master RTX~4090 VRAM vs.\ verified 64K decode Pareto frontier on 26B \texttt{Inkling-2-Mini}. Unofficial PHOTON v3 + Hybrid Speculative Cascades + AST Snapping shift 64K inference from WDDM CPU spill (12.4~tok/s) to \textbf{475.3~tok/s in 8.9~GB} (\texttt{IQ2\_S}, 6/6) and \textbf{504.1~tok/s (527~AST) in 11.1~GB} (\texttt{IQ3\_S}).}
   \label{fig:pareto}
 \end{figure*}
 
@@ -59,7 +59,7 @@ Our 84.55~MiB FP32 $L=2$ sidecar (\texttt{weights/inkling2\_mini.photon.gguf}, $
 \begin{figure*}[t]
   \centering
   \includegraphics[width=\textwidth]{figures/fig6_extreme_decode_414tps.png}
-  \caption{Breaking 100 $\to$ \textbf{414.3~tok/s} verified single-stream decode on 26B \texttt{Inkling-2-Mini} at 64K context on one RTX~4090 via \texttt{DSpark-Q4\_0} (198~MiB) and native C++ \texttt{ngram-mod(16,48)} $\to$ \texttt{draft-dspark(7)} Hybrid Cascades.}
+  \caption{Breaking 100 $\to$ \textbf{504.1~tok/s} (\textbf{527.0} AST @ $n_{\mathrm{ctx}}=2560$) verified single-stream decode on 26B \texttt{Inkling-2-Mini} at 64K context on one RTX~4090 via \texttt{DSpark-Q4\_0} (198~MiB), \texttt{ngram-mod(16,128)} $\to$ \texttt{draft-dspark(7)}, and AST Code-Block Snapping (6/6 = 100\% on both \texttt{IQ3\_S} and sub-9~GB \texttt{IQ2\_S}).}
   \label{fig:extreme_decode}
 \end{figure*}
 
@@ -70,63 +70,63 @@ All benchmarks run on a single NVIDIA RTX~4090 (24,564~MiB, SM\_89, Driver~621.3
 \subsection{Baseline Prefill, Quantized CUDA KV, and Zero-Shot \texttt{IQ3\_S} Transfer}
 On \texttt{UD-Q4\_K\_XL} (16.4~GB, apples-to-apples \texttt{fa=0}), PHOTON achieves \textbf{45.4$\times$ faster 32K prefill} (43,530~ms $\to$ 959~ms), \textbf{14.17$\times$ E2E speedup}, and $-78.1\%$ KV memory, scaling flatly to 602~ms (212.6K~tok/s) at 128K (\texttt{fa=1}). Native CUDA KV quantization cuts fixed working KV from 384.0~MiB (\texttt{F16}) $\to$ 132.0~MiB (\texttt{Q5\_0}) $\to$ \textbf{85.5~MiB} (\texttt{Q4\_0} SWA-native, 0.057~eff~bpe @ 128K, 7/7 hard 32K+60K accuracy). Zero-shot transfer of the exact same sidecar onto ISTA-DASLab's 10.50~GB \texttt{IQ3\_S} (\texttt{llama.cpp b13030}) unlocks true 100\%-in-VRAM 64K head-to-head testing: \textbf{70.3$\times$--72.8$\times$ faster 64K prefill} (32.15--33.26~s $\to$ 457--473~ms), \textbf{19.5$\times$--20.8$\times$ E2E speedup}, 273.0K~tok/s at 128K, and 97.3--100.9~tok/s direct decode (Table~\ref{tab:decode}).
 
-\subsection{Breaking 414.3~tok/s Single-Stream \& 242.5~tok/s Multi-User Decode}
-\texttt{llama-bench} shows \texttt{IQ3\_S} batched verification climbs from \texttt{pp1=75.7} to \texttt{pp8=341.8}, \texttt{pp32=872.7}, and \texttt{pp64=1,254.6~tok/s}, while \texttt{IQ2\_S} (8.05~GB) beats \texttt{IQ3\_S} by +11.5\% through \texttt{pp8=369.3~tok/s} before the MMVQ cutoff (\texttt{mmvq.cu:156--157}). Table~\ref{tab:decode} reports verified 64K decode across all configurations:
+\subsection{Breaking 504.1~tok/s (527~AST) Single-Stream \& 242.5~tok/s Multi-User Decode}
+\texttt{llama-bench} shows \texttt{IQ3\_S} batched verification climbs from \texttt{pp1=75.7} to \texttt{pp32=866.2}, \texttt{pp64=1,427.6}, \texttt{pp96=1,656.9}, and \textbf{\texttt{pp128=1,864.8~tok/s}}, while \texttt{IQ2\_S} (8.05~GB) beats \texttt{IQ3\_S} by +11.5\% through \texttt{pp8=369.3~tok/s} before the MMVQ cutoff (\texttt{mmvq.cu:156--157}). Table~\ref{tab:decode} reports verified 64K decode across all configurations:
 
 \begin{table*}[t]
 \centering
-\caption{Verified 64K decode frontier on 26B \texttt{Inkling-2-Mini} (single RTX~4090, 116.7~MiB FP8 sidecar). All speculative profiles score 100\% (4/4 or 5/5) on strict programmatic code/math/spec verification.}
+\caption{Verified 64K decode frontier on 26B \texttt{Inkling-2-Mini} (single RTX~4090, 81.4~MiB INT4 / 116.7~MiB FP8 sidecar).}
 \label{tab:decode}
 \small
-\begin{tabular}{@{}lrrrrrr@{}}
+\begin{tabular}{@{}lrrrrr@{}}
 \toprule
-\textbf{Configuration (64K Context)} & \textbf{Total VRAM} & \textbf{Draft / KV} & \textbf{4-Task Mean} & \textbf{5-Task Mean} & \textbf{Verified Peak} & \textbf{Pass} \\
+\textbf{Configuration (64K Context)} & \textbf{Total VRAM} & \textbf{Draft / KV} & \textbf{Suite Mean} & \textbf{Verified Peak} & \textbf{Pass} \\
 \midrule
-Dense 64K Baseline (\texttt{UD-Q4}, WDDM spill) & $>24$~GB & 0 / 12,000~MiB & 12.4/s & --- & 12.4~tok/s & --- \\
-PHOTON \texttt{IQ3\_S} Direct (No Spec, \texttt{Q8\_0} KV) & 10.78~GB & 0 / 161.5~MiB & 93.2/s & 93.3/s & 100.9~tok/s & 4/4 \\
-PHOTON \texttt{IQ3\_S} + \texttt{Ngram-MapK4V} (Zero-VRAM) & 10.78~GB & 0 / 161.5~MiB & 140.9/s & --- & 240.6~tok/s & 4/4 \\
-PHOTON \texttt{IQ3\_S} + \texttt{DSpark-BF16} ($n=7$, \texttt{F16}) & 11.65~GB & 749 / 304~MiB & 198.2/s & --- & 248.0~tok/s & 4/4 \\
-PHOTON \texttt{IQ3\_S} + \texttt{DSpark-Q8\_0} ($n=7$, \texttt{F16}) & 11.30~GB & 404 / 304~MiB & 205.0/s & --- & 266.7~tok/s & 4/4 \\
-\textbf{PHOTON \texttt{IQ3\_S} + \texttt{DSpark-Q4\_0} ($n=7$, \texttt{F16})} & 11.11~GB & \textbf{198} / 304~MiB & \textbf{217.2/s} & --- & \textbf{273.4~tok/s} & \textbf{4/4} \\
-\textbf{PHOTON \texttt{IQ2\_S} + \texttt{DSpark-Q8\_0} ($n=7$, Neural)} & \textbf{8.85~GB} & 404 / 304~MiB & \textbf{225.4/s} & 226.0/s & \textbf{293.7~tok/s} & \textbf{5/5} \\
-\textbf{PHOTON \texttt{IQ2\_S} Cascade (\texttt{NgramMod}$\to$\texttt{Q8})} & \textbf{8.85~GB} & 404 / 304~MiB & \textbf{234.8/s} & \textbf{264.7/s} & \textbf{384.3~tok/s} & \textbf{5/5} \\
-\textbf{PHOTON \texttt{IQ3\_S} Cascade (\texttt{NgramMod}$\to$\texttt{Q4\_0})} & \textbf{11.11~GB} & \textbf{198} / 304~MiB & 223.6/s & \textbf{261.7/s} & \textbf{414.3~tok/s} & \textbf{5/5} \\
+Dense 64K Baseline (\texttt{UD-Q4}, WDDM spill) & $>24$~GB & 0 / 12,000~MiB & 12.4/s & 12.4~tok/s & --- \\
+PHOTON \texttt{IQ3\_S} Direct (No Spec, \texttt{Q8\_0} KV) & 10.78~GB & 0 / 161.5~MiB & 93.3/s & 100.9~tok/s & 4/4 \\
+PHOTON \texttt{IQ3\_S} + \texttt{Ngram-MapK4V} (Zero-VRAM) & 10.78~GB & 0 / 161.5~MiB & 140.9/s & 240.6~tok/s & 4/4 \\
+PHOTON \texttt{IQ3\_S} + \texttt{DSpark-Q4\_0} ($n=7$, \texttt{F16}) & 11.11~GB & \textbf{198} / 304~MiB & 217.2/s & 273.4~tok/s & 4/4 \\
+PHOTON \texttt{IQ2\_S} + \texttt{DSpark-Q8\_0} ($n=7$, Neural) & \textbf{8.85~GB} & 404 / 304~MiB & 226.0/s & 293.7~tok/s & 5/5 \\
+PHOTON \texttt{IQ3\_S} Cascade $m=48$ (\texttt{NgramMod}$\to$\texttt{Q4\_0}) & 11.11~GB & 198 / 304~MiB & 261.7/s & 414.3~tok/s & 5/5 \\
+\textbf{PHOTON \texttt{IQ2\_S} Cascade $m=128$ + AST Snap} & \textbf{8.90~GB} & 404 / 336~MiB & \textbf{285.2/s} & \textbf{475.3~tok/s} & \textbf{6/6} \\
+\textbf{PHOTON \texttt{IQ3\_S} Cascade $m=128$ + AST Snap} & \textbf{11.15~GB} & \textbf{198} / 336~MiB & \textbf{300.8/s} & \textbf{496.3 (527.0$^*$)~tok/s} & \textbf{6/6} \\
+\textbf{PHOTON \texttt{IQ3\_S} Cascade $m=128$ (\texttt{NgramMod}$\to$\texttt{Q4\_0})} & \textbf{11.11~GB} & \textbf{198} / 320~MiB & \textbf{290.0/s} & \textbf{504.1~tok/s} & \textbf{5/5} \\
 \midrule
-Multi-User \texttt{np=4} ($4\times$ 64K, \texttt{IQ3\_S}+\texttt{Q5\_K\_M}) & 11.50~GB & 245 / 646~MiB & --- & --- & \textbf{242.5 agg/s} & \textbf{4/4} \\
+Multi-User \texttt{np=4} ($4\times$ 64K, \texttt{IQ3\_S}+\texttt{Q5\_K\_M}) & 11.50~GB & 245 / 646~MiB & --- & \textbf{242.5 agg/s} & \textbf{4/4} \\
 \bottomrule
 \end{tabular}
 \end{table*}
 
-Three mechanistic discoveries stand out: (i) quantizing target KV \texttt{F16} $\to$ \texttt{Q4\_0} perturbs hidden states $[5,23,41,48]$ feeding \texttt{DSpark} ($-5.0\%$ acceptance, $-18$~tok/s), which PHOTON avoids by keeping bounded $n_{\mathrm{ctx}}=2048$ KV in \texttt{F16} (304~MiB) or \texttt{Q8\_0} (161.5~MiB); (ii) 4-bit \texttt{DSpark-Q4\_0} (198~MiB) beats both \texttt{Q8\_0} and \texttt{BF16} on \texttt{IQ3\_S} (67.4\% vs.\ 65.9\% acc, +12.2~tok/s); and (iii) \texttt{ngram-mod(16,48)} $\to$ \texttt{draft-dspark(7)} completes 64K prefill + 508 verified IDE code-edit tokens in \textbf{1.90~s total E2E (414.3~tok/s decode)}.
+Four mechanistic discoveries stand out: (i) pushing \texttt{ngram-mod} horizon $m=48\to 128$ feeds \texttt{IQ3\_S}'s \texttt{pp128=1,865~tok/s} path, reaching \textbf{504.1~tok/s peak} (96.4\% acc, 476 tokens in 1.57~s E2E) and 435.2~tok/s on \texttt{code\_edit\_64k}; (ii) \textbf{AST Code-Block Boundary Snapping} lifts our 6-task suite (adding an 85-line 1,073-token service refactor) to \textbf{6/6 (100\%)} on both \texttt{IQ3\_S} (300.8~tok/s mean; 527.0~tok/s at $n_{\mathrm{ctx}}=2560$) and sub-9~GB \texttt{IQ2\_S} (285.2~tok/s mean, 475.3~tok/s peak); (iii) quantizing target KV \texttt{F16} $\to$ \texttt{Q4\_0} perturbs hidden states $[5,23,41,48]$ feeding \texttt{DSpark} ($-5.0\%$ acc), avoided in PHOTON's bounded window; and (iv) 4-bit \texttt{DSpark-Q4\_0} (198~MiB) beats both \texttt{Q8\_0} and \texttt{BF16} on \texttt{IQ3\_S}.
 
-\subsection{Live 16,000,000-Token Context, Multi-Hop, Map-Reduce, \& 1.57M \texttt{llama.cpp} Codebase}
-Inside fixed 85.5~MiB \texttt{Q4\_0} KV, streaming PHOTON passes \textbf{11/11} live scaling tests from 64K through 1M, 2M, 4M, 8M (4.43M cold / 12.76M cached tok/s), up to \textbf{16,000,000 tokens} (2.86~TiB dense FP16 KV equivalent $\to$ \textbf{34,265$\times$} compression, \textbf{0.00047~eff~bpe}): \textbf{2.72~s cold TTFT (5.89M~tok/s)} and \textbf{617.3~ms cached Turn~2 TTFT (25.92M~eff~tok/s)}, passing 3/3 needles at 23\%, 61\%, and 88\% depth (Fig.~\ref{fig:16m}).
+\subsection{Live 100,000,000-Token Single-GPU Context, Multi-Hop, Map-Reduce, \& 1.57M \texttt{llama.cpp} AST Snapping}
+With FP16+INT32 ultra-compact streaming (\texttt{build\_ultra\_hierarchy\_cache}, only 2.06~GiB GPU index at 100M tokens) and relative-frequency ($<1\%$) 2-chunk co-occurrence scanning (\texttt{scan\_ultra\_hierarchy}), PHOTON scales live inside fixed 85.5~MiB \texttt{Q4\_0} KV + 81.4~MiB INT4 sidecar across \textbf{32M (3/3, 12.38~GiB GPU, 56.29M~tok/s cached)}, \textbf{64M (3/3, 13.19~GiB GPU, 106.28M~tok/s cached)}, up to \textbf{100,000,000 (100M!) live tokens} (\textbf{17.88~TiB} dense FP16 KV $=228.9\times$ H100 $\to$ \textbf{219,298$\times$} KV cut, 0.000073~eff~bpe; \textbf{8,232$\times$} full-state cut inside \textbf{13.88~GiB total GPU} via \texttt{nvidia-smi}): \textbf{10.13~s cold TTFT (9.87M~tok/s)} and \textbf{640.8~ms cached Turn~2 TTFT (156.05M~eff~tok/s, 3/3 pass)} (Fig.~\ref{fig:16m}).
 
-Algorithmically, \textbf{2-Hop Agentic Re-Scanning} lifts strict zero-overlap blind-bridge multi-hop across 64K--1M from \textbf{0/4 $\to$ 4/4 (100\%)} (16--21~ms cached rescan, 1.32--1.53~s total), while \textbf{Stratified L2 Map-Reduce} (\texttt{n\_parallel=4}) lifts cross-lingual \texttt{summarize\_shipment} (4K/16K/32K) from \textbf{0/3 $\to$ 3/3 (100\%)} and solves \textbf{128K 8-Depot Global Summation} (7/8 fail $\to$ \textbf{8/8 depots, exact 1,248 crates, exact \$624,000} in 8.88~s). On a live \textbf{1,572,529-token} corpus of 221 real \texttt{llama.cpp} C++/CUDA files, PHOTON indexes in \textbf{363~ms (4.34M~tok/s)} inside 328.6~MiB PyTorch VRAM, solves zero-hint cross-file CUDA macro tracing (\texttt{mmvq.cu} $\to$ \texttt{vecdotq.cuh}, 1-Hop=False $\to$ 2-Hop=True in 2.45~s) via capped-IDF scanning, and refactors C++ at 229.1~tok/s---while surfacing shared-enum identifier collision as a concrete frontier for AST-aware chunking.
+Algorithmically, \textbf{2-Hop Agentic Re-Scanning} lifts zero-overlap blind-bridge multi-hop across 64K--1M from \textbf{0/4 $\to$ 4/4 (100\%)} (16--21~ms cached rescan), while \textbf{Stratified L2 Map-Reduce} lifts cross-lingual \texttt{summarize\_shipment} from \textbf{0/3 $\to$ 3/3} and solves \textbf{128K 8-Depot Global Summation} (\textbf{8/8 depots, 1,248 crates, exact \$624,000} in 8.88~s). On a live \textbf{1,572,529-token} corpus of 221 real \texttt{llama.cpp} C++/CUDA files (indexed in 211--392~ms inside 318~MiB PyTorch VRAM), exact-byte \textbf{AST Code-Block Boundary Snapping} quadruples accuracy from \textbf{1/5 $\to$ 4/5 (80\%)}, passing \texttt{iswa\_kv\_architecture} (177.9~tok/s), \texttt{speculative\_cascade\_api} (156.6~tok/s), blind cross-file 2-hop CUDA macro tracing (\texttt{mmvq.cu} $\to$ \texttt{vecdotq.cuh}, 1-Hop=False $\to$ 2-Hop=True), and live C++ refactoring (197.1--235.0~tok/s).
 
 \begin{figure*}[t]
   \centering
   \includegraphics[width=\textwidth]{figures/fig7_16m_context_and_multihop.png}
-  \caption{(a) Live 64K $\to$ \textbf{16,000,000} token scaling (11/11 pass, \textbf{25.92M~eff~tok/s} cached, 34,265$\times$ KV cut). (b) Closing multi-hop (64K--1.57M) and holistic summarization/counting gaps (0/9 $\to$ 9/9).}
+  \caption{(a) Live 64K $\to$ \textbf{100,000,000 (100M!)} token scaling on one RTX~4090 (9/9 pass across 32M/64M/100M; \textbf{156.05M~eff~tok/s} cached in 13.88~GiB total GPU; 219,298$\times$ KV cut). (b) Closing multi-hop, global Map-Reduce, 64K 6-task, and 1.57M real \texttt{llama.cpp} codebase gaps.}
   \label{fig:16m}
 \end{figure*}
 
-\subsection{Breaking the RTX~4090 1,008~GB/s Physical FP16 Roofline with v3 Tensor-Core Triton TurboQuant}
-Table~\ref{tab:triton} and Fig.~\ref{fig:triton} show single-layer GQA decode attention (`Hq=24, Hkv=8, D=128`) on RTX~4090. Both v3 Tensor-Core kernels achieve exact numerical parity (\texttt{max\_abs\_err} $= 6.10\times 10^{-5}$, $\cos = 1.000000$) and \textbf{surpass the physical 1,008~GB/s FP16 speed-of-light} at 128K and 256K: \texttt{Turbo4-MSE} reaches \textbf{0.561~ms @ 256K (1.90$\times$ faster than FP16 SoL, 1,913~GB/s effective FP16 bandwidth, 33.3$\times$ vs.\ SDPA)}, while \texttt{Turbo2.5-QJL} reaches \textbf{0.949~ms @ 256K (1.12$\times$ FP16 SoL, 1,132~GB/s)} while shrinking 48-layer 256K KV from 49.15~GB to \textbf{8.26~GB (5.95$\times$)}.
+\subsection{Breaking the RTX~4090 Physical FP16 Roofline by 1.97$\times$ (v3/v4 TC Triton) \& Live \texttt{PhotonLM} Integration}
+Table~\ref{tab:triton} and Fig.~\ref{fig:triton} evaluate single-layer GQA decode attention (\texttt{Hq=24, Hkv=8, D=128}) on RTX~4090. All three HMMA bit-packed kernels achieve exact numerical parity (\texttt{max\_abs\_err} $= 6.10\times 10^{-5}$, $\cos = 1.000000$) and \textbf{surpass the physical 1,008~GB/s FP16 speed-of-light}: \textbf{v4 \texttt{Turbo2-MSE}} (68~B/tok/kv-head $=7.53\times$ VRAM cut, 6.50~GiB for 48L @ 256K) breaks FP16 SoL starting at \textbf{64K (0.200~ms $=1.33\times$ SoL)} and reaches \textbf{0.540~ms @ 256K (1.97$\times$ FP16 SoL, 1,989~GB/s eff.\ BW, 34.2$\times$ vs.\ SDPA!)}, while \texttt{Turbo4-MSE} hits 0.561~ms (1.90$\times$ SoL) and \texttt{Turbo2.5-QJL} hits 0.949~ms (1.12$\times$ SoL). An experimental \texttt{Turbo4-FP8-QMMA} kernel reaches 0.854~ms @ 256K (1.25$\times$ SoL, $\cos=0.9989$), confirming that on HBM-bound decode, dynamic per-block V-loop FP8 scaling overhead makes FP16 HMMA faster. Finally, our native-GQA \texttt{TritonPackedKVCache} wires all three kernels live into \texttt{PhotonLM.generate()} (\texttt{tests/test\_core.py} 10/10 pass: 3.88$\times$ / 5.95$\times$ / 7.53$\times$ real GPU VRAM cut at 0.9998 / 0.9956 / 0.9954 logit cosine).
 
 \begin{table*}[t]
 \centering
-\caption{v3 Ada Tensor-Core (\texttt{tl.dot}) GQA-fused bit-packed Triton TurboQuant vs.\ PyTorch FP16 SDPA and the RTX~4090 physical 1,008~GB/s FP16 speed-of-light (\texttt{Hq=24, Hkv=8, D=128}; \texttt{max\_abs\_err} $= 6.10\times 10^{-5}$).}
+\caption{v3/v4 Ada Tensor-Core GQA-fused bit-packed Triton TurboQuant vs.\ FP16 SDPA and the RTX~4090 physical 1,008~GB/s FP16 speed-of-light (\texttt{Hq=24, Hkv=8, D=128}; HMMA \texttt{max\_abs\_err} $= 6.10\times 10^{-5}$).}
 \label{tab:triton}
 \small
 \begin{tabular}{@{}rrrrrrr@{}}
 \toprule
-\textbf{Seq Len $T$} & \textbf{48L KV (FP16 / T4 / T2.5)} & \textbf{FP16 SDPA} & \textbf{FP16 SoL} & \textbf{v1 Triton T4} & \textbf{v3 TC \texttt{Turbo4-MSE}} & \textbf{v3 TC \texttt{Turbo2.5-QJL}} \\
+\textbf{Seq Len $T$} & \textbf{48L KV (FP16 / T4 / T2)} & \textbf{FP16 SDPA} & \textbf{FP16 SoL} & \textbf{v3 \texttt{Turbo2.5-QJL}} & \textbf{v3 \texttt{Turbo4-MSE}} & \textbf{v4 \texttt{Turbo2-MSE} (7.53$\times$)} \\
 \midrule
-32K & 6,144 / 1,584 / 1,032~MiB & 2.315~ms & 0.133~ms & 0.422~ms & 0.377~ms (6.1$\times$) & 0.369~ms (6.3$\times$) \\
-64K & 12,288 / 3,168 / 2,064~MiB & 3.885~ms & 0.266~ms & 0.601~ms & 0.303~ms (12.8$\times$) & 0.399~ms (9.7$\times$) \\
-\textbf{128K} & 24,576 / 6,336 / 4,128~MiB & 9.147~ms & \textbf{0.533~ms} & 1.158~ms & \textbf{0.331~ms (1.61$\times$ SoL!)} & \textbf{0.497~ms (1.07$\times$ SoL!)} \\
-\textbf{256K} & 49,152 / 12,672 / \textbf{8,256~MiB} & 18.697~ms & \textbf{1.065~ms} & 2.321~ms & \textbf{0.561~ms (1.90$\times$ SoL!)} & \textbf{0.949~ms (1.12$\times$ SoL!)} \\
+32K & 6,144 / 1,584 / \textbf{816~MiB} & 4.100~ms & 0.133~ms & 0.369~ms & 0.377~ms & \textbf{0.137~ms (0.97$\times$ SoL)} \\
+\textbf{64K} & 12,288 / 3,168 / \textbf{1,632~MiB} & 3.850~ms & \textbf{0.266~ms} & 0.399~ms & 0.303~ms & \textbf{0.200~ms (1.33$\times$ SoL!)} \\
+\textbf{128K} & 24,576 / 6,336 / \textbf{3,264~MiB} & 9.063~ms & \textbf{0.533~ms} & \textbf{0.497~ms (1.07$\times$)} & \textbf{0.331~ms (1.61$\times$)} & \textbf{0.298~ms (1.79$\times$ SoL!)} \\
+\textbf{256K} & 49,152 / 12,672 / \textbf{6,528~MiB} & 18.464~ms & \textbf{1.065~ms} & \textbf{0.949~ms (1.12$\times$)} & \textbf{0.561~ms (1.90$\times$)} & \textbf{0.540~ms (1.97$\times$ SoL!)} \\
 \bottomrule
 \end{tabular}
 \end{table*}
@@ -134,7 +134,7 @@ Table~\ref{tab:triton} and Fig.~\ref{fig:triton} show single-layer GQA decode at
 \begin{figure*}[t]
   \centering
   \includegraphics[width=\textwidth]{figures/fig8_triton_turboquant_roofline.png}
-  \caption{(a) v3 Tensor-Core Triton \texttt{Turbo4-MSE} and \texttt{Turbo2.5-QJL} beating RTX~4090's physical 1,008~GB/s FP16 speed-of-light at 128K and 256K. (b) Effective FP16-equivalent bandwidth reaching \textbf{1,913~GB/s} and \textbf{1,132~GB/s}.}
+  \caption{(a) v3/v4 Tensor-Core Triton \texttt{Turbo2-MSE}, \texttt{Turbo4-MSE}, and \texttt{Turbo2.5-QJL} beating RTX~4090's physical 1,008~GB/s FP16 speed-of-light (with \texttt{Turbo2-MSE} breaking SoL starting at 64K!). (b) Effective FP16-equivalent bandwidth reaching \textbf{1,989~GB/s} (\texttt{Turbo2-MSE}), \textbf{1,913~GB/s} (\texttt{Turbo4-MSE}), and \textbf{1,132~GB/s} (\texttt{Turbo2.5-QJL}).}
   \label{fig:triton}
 \end{figure*}
 
@@ -149,7 +149,7 @@ Compressing folded 201K-vocab tables to group-64 \texttt{INT4} shrinks total sid
 \end{figure*}
 
 \section{Limitations \& Conclusion}
-Track~B operates over a frozen GGUF model rather than end-to-end latent pretraining; Stratified L2 Map-Reduce solves holistic aggregation at multi-pass latency ($\sim 8.9$~s), dense C++ repositories motivate AST-aware chunking, and porting our v3 Tensor-Core Triton TurboQuant kernel into native \texttt{ggml-cuda} FlashAttention remains the top systems next step. Overall, Unofficial PHOTON v2 proves that a single consumer RTX~4090 can run a 26B-parameter LLM at \textbf{414.3~tok/s peak decode}, \textbf{16,000,000 live context tokens (25.92M~eff~tok/s cached)}, and \textbf{1.90$\times$ above the physical FP16 attention roofline}.
+Track~B operates over a frozen GGUF model rather than end-to-end latent pretraining; Stratified L2 Map-Reduce adds multi-pass latency ($\sim 8.9$~s) for holistic aggregation; cross-domain English-prose-vs-C++-symbol IDF weighting remains an open refinement on multi-switch codebases; and porting our v3/v4 Tensor-Core Triton TurboQuant kernels (already wired into Track~A \texttt{PhotonLM}) into native \texttt{ggml-cuda} FlashAttention is the prime remaining systems integration step. Overall, Unofficial PHOTON v3 (Apogee Edition) proves that a single consumer RTX~4090 can serve a 26B-parameter LLM at \textbf{504.1~tok/s peak decode (527~AST; 475~tok/s in 8.9~GB)}, \textbf{100,000,000 live context tokens (156.05M~eff~tok/s cached in 13.88~GiB total GPU)}, and \textbf{1.97$\times$ above the physical FP16 attention roofline (1,989~GB/s eff.\ BW)}.
 
 \begin{thebibliography}{6}
 \bibitem{photon2026} Fujitsu Research. \emph{PHOTON: Hierarchical Autoregressive Modeling for Lightspeed and Memory-Efficient Language Generation}. ACL 2026 (\texttt{arXiv:2512.20687}).
