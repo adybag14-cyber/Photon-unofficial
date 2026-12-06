@@ -1,0 +1,55 @@
+{
+  "summarize_shipment": [
+    {
+      "name": "summarize_shipment_4k",
+      "raw_tokens": 3936,
+      "sparse_1hop_pass": false,
+      "sparse_1hop_ms": 1412.4,
+      "mapreduce_pass": true,
+      "mapreduce_ms": 2933.2,
+      "mapreduce_strata": 4,
+      "mapreduce_out_preview": "\u78ba\u5b9a\u3057\u305f\u7a4d\u8377\u30fb\u914d\u9001\u624b\u6bb5\u30fb\u5c4a\u3051\u5148\u306f\u4ee5\u4e0b\u306e\u901a\u308a\u3067\u3059\uff1a\n\n- \u7a4d\u8377\uff1amedical supplies\n- \u914d\u9001\u624b\u6bb5\uff1abicycle\n- \u5c4a\u3051\u5148\uff1aclinic"
+    },
+    {
+      "name": "summarize_shipment_16k",
+      "raw_tokens": 15508,
+      "sparse_1hop_pass": false,
+      "sparse_1hop_ms": 1138.9,
+      "mapreduce_pass": true,
+      "mapreduce_ms": 9253.2,
+      "mapreduce_strata": 12,
+      "mapreduce_out_preview": "- \u7a4d\u8377: medical supplies\n- \u914d\u9001\u624b\u6bb5: bicycle\n- \u5c4a\u3051\u5148: clinic"
+    },
+    {
+      "name": "summarize_shipment_32k",
+      "raw_tokens": 30362,
+      "sparse_1hop_pass": false,
+      "sparse_1hop_ms": 1210.5,
+      "mapreduce_pass": true,
+      "mapreduce_ms": 8814.8,
+      "mapreduce_strata": 12,
+      "mapreduce_out_preview": "- \u7a4d\u8377: \u533b\u7642\u7528\u54c1\n- \u914d\u9001\u624b\u6bb5: \u81ea\u8ee2\u8eca\n- \u5c4a\u3051\u5148: \u8a3a\u7642\u6240"
+    }
+  ],
+  "summarize_1hop_score": "0/3",
+  "summarize_mr_score": "3/3",
+  "global_128k_aggregation": {
+    "name": "global_8depot_sum_128k",
+    "raw_tokens": 121048,
+    "sparse_1hop": {
+      "pass": false,
+      "depots_found": 7,
+      "sum_units_ok": false,
+      "sum_cost_ok": false,
+      "total_ms": 2273.6
+    },
+    "stratified_mapreduce": {
+      "pass": true,
+      "depots_found": 8,
+      "sum_units_ok": true,
+      "sum_cost_ok": true,
+      "total_ms": 8876.5,
+      "out_preview": "Facilities:\n- DEPOT-NORTH-1: 110 crates, $55,000\n- DEPOT-EAST-2: 145 crates, $72,500\n- DEPOT-SOUTH-3: 180 crates, $90,000\n- DEPOT-WEST-4: 125 crates, $62,500\n- DEPOT-ALPINE-5: 160 crates, $80,000\n- DEPOT-COAST-6: 190 crates, $95,000\n- DEPOT-DELTA-7: 138 crates, $69,000\n- DEPOT-POLAR-8: 200 crates, $100,000\n\nTotals:\n- Verified depots: 8\n- Combined Confirmed Crates Shipped: 1,248\n- Combined Audited "
+    }
+  }
+}

@@ -1,0 +1,1038 @@
+{
+  "single_stream": [
+    {
+      "config": "IQ3_S + DSpark-Q4_0 n=7 (F16 KV, 198 MiB draft)",
+      "base_model": "Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf",
+      "draft_model": "dspark-Inkling-2-Mini-Q4_0.gguf",
+      "spec_type": "draft-dspark",
+      "cuda_kv_mib": 304.0,
+      "sidecar_vram_mib": 116.65,
+      "mean_decode_tps": 217.2,
+      "peak_decode_tps": 273.4,
+      "mean_accept_pct": 67.4,
+      "suite_score": "4/4",
+      "workloads": {
+        "code_refactor_64k": {
+          "prefill_ms": 1168.0,
+          "eff_pf_tps": 50795.8,
+          "decode_tps": 256.7,
+          "out_tokens": 420,
+          "accept_pct": 85.9,
+          "total_ms": 2807.5,
+          "pass": true
+        },
+        "code_edit_64k": {
+          "prefill_ms": 580.9,
+          "eff_pf_tps": 102316.6,
+          "decode_tps": 273.4,
+          "out_tokens": 325,
+          "accept_pct": 90.9,
+          "total_ms": 1829.6,
+          "pass": true
+        },
+        "math_finance_64k": {
+          "prefill_ms": 574.1,
+          "eff_pf_tps": 103143.6,
+          "decode_tps": 181.4,
+          "out_tokens": 147,
+          "accept_pct": 50.9,
+          "total_ms": 1437.9,
+          "pass": true
+        },
+        "spec_table_64k": {
+          "prefill_ms": 574.6,
+          "eff_pf_tps": 103336.6,
+          "decode_tps": 157.4,
+          "out_tokens": 182,
+          "accept_pct": 41.9,
+          "total_ms": 1798.1,
+          "pass": true
+        }
+      }
+    },
+    {
+      "config": "IQ3_S + DSpark-Q4_K_M n=7 (F16 KV, 204 MiB draft)",
+      "base_model": "Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf",
+      "draft_model": "dspark-Inkling-2-Mini-Q4_K_M.gguf",
+      "spec_type": "draft-dspark",
+      "cuda_kv_mib": 304.0,
+      "sidecar_vram_mib": 116.65,
+      "mean_decode_tps": 204.5,
+      "peak_decode_tps": 253.6,
+      "mean_accept_pct": 66.3,
+      "suite_score": "4/4",
+      "workloads": {
+        "code_refactor_64k": {
+          "prefill_ms": 568.4,
+          "eff_pf_tps": 104376.3,
+          "decode_tps": 250.5,
+          "out_tokens": 420,
+          "accept_pct": 85.9,
+          "total_ms": 2246.5,
+          "pass": true
+        },
+        "code_edit_64k": {
+          "prefill_ms": 576.2,
+          "eff_pf_tps": 103146.6,
+          "decode_tps": 253.6,
+          "out_tokens": 325,
+          "accept_pct": 88.6,
+          "total_ms": 1896.1,
+          "pass": true
+        },
+        "math_finance_64k": {
+          "prefill_ms": 570.5,
+          "eff_pf_tps": 103793.5,
+          "decode_tps": 167.4,
+          "out_tokens": 147,
+          "accept_pct": 48.9,
+          "total_ms": 1490.8,
+          "pass": true
+        },
+        "spec_table_64k": {
+          "prefill_ms": 575.1,
+          "eff_pf_tps": 103248.3,
+          "decode_tps": 146.5,
+          "out_tokens": 182,
+          "accept_pct": 41.9,
+          "total_ms": 1851.5,
+          "pass": true
+        }
+      }
+    },
+    {
+      "config": "IQ3_S + DSpark-Q5_K_M n=7 (F16 KV, 245 MiB draft)",
+      "base_model": "Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf",
+      "draft_model": "dspark-Inkling-2-Mini-Q5_K_M.gguf",
+      "spec_type": "draft-dspark",
+      "cuda_kv_mib": 304.0,
+      "sidecar_vram_mib": 116.65,
+      "mean_decode_tps": 207.9,
+      "peak_decode_tps": 268.6,
+      "mean_accept_pct": 66.6,
+      "suite_score": "4/4",
+      "workloads": {
+        "code_refactor_64k": {
+          "prefill_ms": 564.1,
+          "eff_pf_tps": 105176.9,
+          "decode_tps": 250.4,
+          "out_tokens": 420,
+          "accept_pct": 85.9,
+          "total_ms": 2242.9,
+          "pass": true
+        },
+        "code_edit_64k": {
+          "prefill_ms": 557.5,
+          "eff_pf_tps": 106607.1,
+          "decode_tps": 268.6,
+          "out_tokens": 325,
+          "accept_pct": 90.9,
+          "total_ms": 1802.3,
+          "pass": true
+        },
+        "math_finance_64k": {
+          "prefill_ms": 547.6,
+          "eff_pf_tps": 108125.8,
+          "decode_tps": 169.3,
+          "out_tokens": 147,
+          "accept_pct": 48.9,
+          "total_ms": 1450.3,
+          "pass": true
+        },
+        "spec_table_64k": {
+          "prefill_ms": 577.7,
+          "eff_pf_tps": 102777.9,
+          "decode_tps": 143.3,
+          "out_tokens": 182,
+          "accept_pct": 40.7,
+          "total_ms": 1894.0,
+          "pass": true
+        }
+      }
+    },
+    {
+      "config": "IQ3_S + DSpark-Q6_K n=7 (F16 KV, 289 MiB draft)",
+      "base_model": "Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf",
+      "draft_model": "dspark-Inkling-2-Mini-Q6_K.gguf",
+      "spec_type": "draft-dspark",
+      "cuda_kv_mib": 304.0,
+      "sidecar_vram_mib": 116.65,
+      "mean_decode_tps": 205.5,
+      "peak_decode_tps": 264.4,
+      "mean_accept_pct": 66.9,
+      "suite_score": "4/4",
+      "workloads": {
+        "code_refactor_64k": {
+          "prefill_ms": 574.8,
+          "eff_pf_tps": 103225.5,
+          "decode_tps": 250.1,
+          "out_tokens": 420,
+          "accept_pct": 85.9,
+          "total_ms": 2256.0,
+          "pass": true
+        },
+        "code_edit_64k": {
+          "prefill_ms": 550.9,
+          "eff_pf_tps": 107886.0,
+          "decode_tps": 264.4,
+          "out_tokens": 325,
+          "accept_pct": 90.9,
+          "total_ms": 1815.1,
+          "pass": true
+        },
+        "math_finance_64k": {
+          "prefill_ms": 562.7,
+          "eff_pf_tps": 105232.1,
+          "decode_tps": 164.0,
+          "out_tokens": 147,
+          "accept_pct": 48.9,
+          "total_ms": 1492.5,
+          "pass": true
+        },
+        "spec_table_64k": {
+          "prefill_ms": 597.2,
+          "eff_pf_tps": 99427.2,
+          "decode_tps": 143.5,
+          "out_tokens": 182,
+          "accept_pct": 41.9,
+          "total_ms": 1903.8,
+          "pass": true
+        }
+      }
+    },
+    {
+      "config": "IQ3_S + DSpark-Q8_0 n=7 p_min=0.25 (F16 KV)",
+      "base_model": "Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf",
+      "draft_model": "dspark-Inkling-2-Mini-Q8_0.gguf",
+      "spec_type": "draft-dspark",
+      "cuda_kv_mib": 304.0,
+      "sidecar_vram_mib": 116.65,
+      "mean_decode_tps": 93.3,
+      "peak_decode_tps": 93.5,
+      "mean_accept_pct": 0.0,
+      "suite_score": "4/4",
+      "workloads": {
+        "code_refactor_64k": {
+          "prefill_ms": 555.3,
+          "eff_pf_tps": 106843.4,
+          "decode_tps": 93.5,
+          "out_tokens": 420,
+          "accept_pct": 0.0,
+          "total_ms": 5040.3,
+          "pass": true
+        },
+        "code_edit_64k": {
+          "prefill_ms": 544.1,
+          "eff_pf_tps": 109223.1,
+          "decode_tps": 93.4,
+          "out_tokens": 325,
+          "accept_pct": 0.0,
+          "total_ms": 4046.4,
+          "pass": true
+        },
+        "math_finance_64k": {
+          "prefill_ms": 552.6,
+          "eff_pf_tps": 107158.5,
+          "decode_tps": 93.5,
+          "out_tokens": 256,
+          "accept_pct": 0.0,
+          "total_ms": 3312.7,
+          "pass": true
+        },
+        "spec_table_64k": {
+          "prefill_ms": 572.8,
+          "eff_pf_tps": 103658.9,
+          "decode_tps": 93.0,
+          "out_tokens": 181,
+          "accept_pct": 0.0,
+          "total_ms": 2545.1,
+          "pass": true
+        }
+      }
+    },
+    {
+      "config": "IQ3_S + DSpark-Q8_0 n=7 p_min=0.45 (F16 KV)",
+      "base_model": "Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf",
+      "draft_model": "dspark-Inkling-2-Mini-Q8_0.gguf",
+      "spec_type": "draft-dspark",
+      "cuda_kv_mib": 304.0,
+      "sidecar_vram_mib": 116.65,
+      "mean_decode_tps": 93.5,
+      "peak_decode_tps": 93.9,
+      "mean_accept_pct": 0.0,
+      "suite_score": "4/4",
+      "workloads": {
+        "code_refactor_64k": {
+          "prefill_ms": 563.0,
+          "eff_pf_tps": 105392.8,
+          "decode_tps": 93.9,
+          "out_tokens": 420,
+          "accept_pct": 0.0,
+          "total_ms": 5027.1,
+          "pass": true
+        },
+        "code_edit_64k": {
+          "prefill_ms": 547.9,
+          "eff_pf_tps": 108466.4,
+          "decode_tps": 93.9,
+          "out_tokens": 325,
+          "accept_pct": 0.0,
+          "total_ms": 4030.1,
+          "pass": true
+        },
+        "math_finance_64k": {
+          "prefill_ms": 543.9,
+          "eff_pf_tps": 108869.1,
+          "decode_tps": 93.5,
+          "out_tokens": 256,
+          "accept_pct": 0.0,
+          "total_ms": 3307.9,
+          "pass": true
+        },
+        "spec_table_64k": {
+          "prefill_ms": 579.4,
+          "eff_pf_tps": 102468.1,
+          "decode_tps": 92.6,
+          "out_tokens": 181,
+          "accept_pct": 0.0,
+          "total_ms": 2568.7,
+          "pass": true
+        }
+      }
+    },
+    {
+      "config": "IQ2_S (8.05 GB) + DSpark-Q8_0 n=7 (F16 KV)",
+      "base_model": "Inkling-2-Mini-GSQ-RCO-IQ2_S.gguf",
+      "draft_model": "dspark-Inkling-2-Mini-Q8_0.gguf",
+      "spec_type": "draft-dspark",
+      "cuda_kv_mib": 304.0,
+      "sidecar_vram_mib": 116.65,
+      "mean_decode_tps": 225.4,
+      "peak_decode_tps": 293.7,
+      "mean_accept_pct": 66.3,
+      "suite_score": "4/4",
+      "workloads": {
+        "code_refactor_64k": {
+          "prefill_ms": 633.6,
+          "eff_pf_tps": 93647.1,
+          "decode_tps": 270.0,
+          "out_tokens": 420,
+          "accept_pct": 84.2,
+          "total_ms": 2192.1,
+          "pass": true
+        },
+        "code_edit_64k": {
+          "prefill_ms": 612.8,
+          "eff_pf_tps": 96981.2,
+          "decode_tps": 293.7,
+          "out_tokens": 325,
+          "accept_pct": 90.9,
+          "total_ms": 1778.0,
+          "pass": true
+        },
+        "math_finance_64k": {
+          "prefill_ms": 603.2,
+          "eff_pf_tps": 98154.3,
+          "decode_tps": 177.8,
+          "out_tokens": 154,
+          "accept_pct": 48.2,
+          "total_ms": 1530.2,
+          "pass": true
+        },
+        "spec_table_64k": {
+          "prefill_ms": 609.9,
+          "eff_pf_tps": 97350.8,
+          "decode_tps": 159.9,
+          "out_tokens": 182,
+          "accept_pct": 41.9,
+          "total_ms": 1807.0,
+          "pass": true
+        }
+      }
+    },
+    {
+      "config": "IQ2_S (8.05 GB) + DSpark-Q4_K_M n=7 (F16 KV, 8.66 GB tot)",
+      "base_model": "Inkling-2-Mini-GSQ-RCO-IQ2_S.gguf",
+      "draft_model": "dspark-Inkling-2-Mini-Q4_K_M.gguf",
+      "spec_type": "draft-dspark",
+      "cuda_kv_mib": 304.0,
+      "sidecar_vram_mib": 116.65,
+      "mean_decode_tps": 212.4,
+      "peak_decode_tps": 274.0,
+      "mean_accept_pct": 65.1,
+      "suite_score": "4/4",
+      "workloads": {
+        "code_refactor_64k": {
+          "prefill_ms": 643.0,
+          "eff_pf_tps": 92267.1,
+          "decode_tps": 248.7,
+          "out_tokens": 420,
+          "accept_pct": 81.1,
+          "total_ms": 2334.3,
+          "pass": true
+        },
+        "code_edit_64k": {
+          "prefill_ms": 618.1,
+          "eff_pf_tps": 96152.4,
+          "decode_tps": 274.0,
+          "out_tokens": 325,
+          "accept_pct": 90.9,
+          "total_ms": 1841.9,
+          "pass": true
+        },
+        "math_finance_64k": {
+          "prefill_ms": 627.2,
+          "eff_pf_tps": 94400.4,
+          "decode_tps": 167.4,
+          "out_tokens": 154,
+          "accept_pct": 46.4,
+          "total_ms": 1584.4,
+          "pass": true
+        },
+        "spec_table_64k": {
+          "prefill_ms": 634.9,
+          "eff_pf_tps": 93519.5,
+          "decode_tps": 159.4,
+          "out_tokens": 182,
+          "accept_pct": 41.9,
+          "total_ms": 1807.3,
+          "pass": true
+        }
+      }
+    },
+    {
+      "config": "IQ2_S (8.05 GB) + DSpark-Q6_K n=7 (Q8_0 KV, 8.61 GB tot)",
+      "base_model": "Inkling-2-Mini-GSQ-RCO-IQ2_S.gguf",
+      "draft_model": "dspark-Inkling-2-Mini-Q6_K.gguf",
+      "spec_type": "draft-dspark",
+      "cuda_kv_mib": 161.5,
+      "sidecar_vram_mib": 116.65,
+      "mean_decode_tps": 201.7,
+      "peak_decode_tps": 265.8,
+      "mean_accept_pct": 65.2,
+      "suite_score": "4/4",
+      "workloads": {
+        "code_refactor_64k": {
+          "prefill_ms": 590.4,
+          "eff_pf_tps": 100487.0,
+          "decode_tps": 237.2,
+          "out_tokens": 420,
+          "accept_pct": 80.9,
+          "total_ms": 2361.2,
+          "pass": true
+        },
+        "code_edit_64k": {
+          "prefill_ms": 569.7,
+          "eff_pf_tps": 104326.0,
+          "decode_tps": 265.8,
+          "out_tokens": 325,
+          "accept_pct": 90.9,
+          "total_ms": 1813.4,
+          "pass": true
+        },
+        "math_finance_64k": {
+          "prefill_ms": 587.1,
+          "eff_pf_tps": 100856.8,
+          "decode_tps": 164.6,
+          "out_tokens": 154,
+          "accept_pct": 48.2,
+          "total_ms": 1542.2,
+          "pass": true
+        },
+        "spec_table_64k": {
+          "prefill_ms": 601.9,
+          "eff_pf_tps": 98639.3,
+          "decode_tps": 139.1,
+          "out_tokens": 182,
+          "accept_pct": 40.7,
+          "total_ms": 1926.5,
+          "pass": true
+        }
+      }
+    },
+    {
+      "config": "IQ3_S + Ngram-MapK4V (n=4, m=32, F16 KV, 0 MB draft)",
+      "base_model": "Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf",
+      "draft_model": "none",
+      "spec_type": "ngram-map-k4v",
+      "cuda_kv_mib": 304.0,
+      "sidecar_vram_mib": 116.65,
+      "mean_decode_tps": 80.1,
+      "peak_decode_tps": 96.2,
+      "mean_accept_pct": 12.7,
+      "suite_score": "4/4",
+      "workloads": {
+        "code_refactor_64k": {
+          "prefill_ms": 568.1,
+          "eff_pf_tps": 104443.1,
+          "decode_tps": 96.2,
+          "out_tokens": 420,
+          "accept_pct": 34.4,
+          "total_ms": 4925.7,
+          "pass": true
+        },
+        "code_edit_64k": {
+          "prefill_ms": 571.1,
+          "eff_pf_tps": 104076.1,
+          "decode_tps": 71.4,
+          "out_tokens": 325,
+          "accept_pct": 9.3,
+          "total_ms": 5142.1,
+          "pass": true
+        },
+        "math_finance_64k": {
+          "prefill_ms": 550.0,
+          "eff_pf_tps": 107652.4,
+          "decode_tps": 71.0,
+          "out_tokens": 188,
+          "accept_pct": 2.5,
+          "total_ms": 3219.5,
+          "pass": true
+        },
+        "spec_table_64k": {
+          "prefill_ms": 575.7,
+          "eff_pf_tps": 103132.6,
+          "decode_tps": 81.6,
+          "out_tokens": 181,
+          "accept_pct": 4.7,
+          "total_ms": 2820.6,
+          "pass": true
+        }
+      }
+    },
+    {
+      "config": "IQ3_S + Ngram-MapK4V (n=4, m=48, F16 KV, 0 MB draft)",
+      "base_model": "Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf",
+      "draft_model": "none",
+      "spec_type": "ngram-map-k4v",
+      "cuda_kv_mib": 304.0,
+      "sidecar_vram_mib": 116.65,
+      "mean_decode_tps": 86.3,
+      "peak_decode_tps": 100.8,
+      "mean_accept_pct": 9.7,
+      "suite_score": "4/4",
+      "workloads": {
+        "code_refactor_64k": {
+          "prefill_ms": 553.1,
+          "eff_pf_tps": 107265.8,
+          "decode_tps": 100.8,
+          "out_tokens": 420,
+          "accept_pct": 26.3,
+          "total_ms": 4712.4,
+          "pass": true
+        },
+        "code_edit_64k": {
+          "prefill_ms": 536.7,
+          "eff_pf_tps": 110743.1,
+          "decode_tps": 76.0,
+          "out_tokens": 325,
+          "accept_pct": 6.2,
+          "total_ms": 4831.5,
+          "pass": true
+        },
+        "math_finance_64k": {
+          "prefill_ms": 540.8,
+          "eff_pf_tps": 109481.7,
+          "decode_tps": 77.6,
+          "out_tokens": 188,
+          "accept_pct": 2.1,
+          "total_ms": 2982.0,
+          "pass": true
+        },
+        "spec_table_64k": {
+          "prefill_ms": 537.8,
+          "eff_pf_tps": 110400.5,
+          "decode_tps": 90.6,
+          "out_tokens": 181,
+          "accept_pct": 4.2,
+          "total_ms": 2560.3,
+          "pass": true
+        }
+      }
+    },
+    {
+      "config": "IQ3_S + Ngram-MapK4V (n=4, m=64, F16 KV, 0 MB draft)",
+      "base_model": "Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf",
+      "draft_model": "none",
+      "spec_type": "ngram-map-k4v",
+      "cuda_kv_mib": 304.0,
+      "sidecar_vram_mib": 116.65,
+      "mean_decode_tps": 84.3,
+      "peak_decode_tps": 96.2,
+      "mean_accept_pct": 7.6,
+      "suite_score": "4/4",
+      "workloads": {
+        "code_refactor_64k": {
+          "prefill_ms": 559.7,
+          "eff_pf_tps": 106005.5,
+          "decode_tps": 96.2,
+          "out_tokens": 420,
+          "accept_pct": 21.4,
+          "total_ms": 4921.0,
+          "pass": true
+        },
+        "code_edit_64k": {
+          "prefill_ms": 525.1,
+          "eff_pf_tps": 113176.9,
+          "decode_tps": 74.8,
+          "out_tokens": 325,
+          "accept_pct": 4.5,
+          "total_ms": 4889.2,
+          "pass": true
+        },
+        "math_finance_64k": {
+          "prefill_ms": 530.2,
+          "eff_pf_tps": 111673.6,
+          "decode_tps": 76.0,
+          "out_tokens": 188,
+          "accept_pct": 1.6,
+          "total_ms": 3025.4,
+          "pass": true
+        },
+        "spec_table_64k": {
+          "prefill_ms": 543.1,
+          "eff_pf_tps": 109315.6,
+          "decode_tps": 90.3,
+          "out_tokens": 181,
+          "accept_pct": 3.1,
+          "total_ms": 2570.6,
+          "pass": true
+        }
+      }
+    },
+    {
+      "config": "IQ3_S + Ngram-Simple (n=4, m=48, F16 KV, 0 MB draft)",
+      "base_model": "Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf",
+      "draft_model": "none",
+      "spec_type": "ngram-simple",
+      "cuda_kv_mib": 304.0,
+      "sidecar_vram_mib": 116.65,
+      "mean_decode_tps": 70.9,
+      "peak_decode_tps": 113.2,
+      "mean_accept_pct": 16.5,
+      "suite_score": "4/4",
+      "workloads": {
+        "code_refactor_64k": {
+          "prefill_ms": 633.8,
+          "eff_pf_tps": 93620.0,
+          "decode_tps": 73.2,
+          "out_tokens": 420,
+          "accept_pct": 23.8,
+          "total_ms": 6362.4,
+          "pass": true
+        },
+        "code_edit_64k": {
+          "prefill_ms": 608.5,
+          "eff_pf_tps": 97668.7,
+          "decode_tps": 113.2,
+          "out_tokens": 325,
+          "accept_pct": 33.9,
+          "total_ms": 3505.7,
+          "pass": true
+        },
+        "math_finance_64k": {
+          "prefill_ms": 620.8,
+          "eff_pf_tps": 95374.8,
+          "decode_tps": 44.2,
+          "out_tokens": 163,
+          "accept_pct": 3.9,
+          "total_ms": 4316.9,
+          "pass": true
+        },
+        "spec_table_64k": {
+          "prefill_ms": 626.4,
+          "eff_pf_tps": 94784.5,
+          "decode_tps": 52.9,
+          "out_tokens": 181,
+          "accept_pct": 4.5,
+          "total_ms": 4079.5,
+          "pass": true
+        }
+      }
+    },
+    {
+      "config": "IQ3_S + Ngram-Mod (match=12, m=48, F16 KV, 0 MB draft)",
+      "base_model": "Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf",
+      "draft_model": "none",
+      "spec_type": "ngram-mod",
+      "cuda_kv_mib": 304.0,
+      "sidecar_vram_mib": 116.65,
+      "mean_decode_tps": 110.7,
+      "peak_decode_tps": 165.9,
+      "mean_accept_pct": 30.4,
+      "suite_score": "4/4",
+      "workloads": {
+        "code_refactor_64k": {
+          "prefill_ms": 606.2,
+          "eff_pf_tps": 97879.2,
+          "decode_tps": 113.3,
+          "out_tokens": 420,
+          "accept_pct": 52.4,
+          "total_ms": 4307.8,
+          "pass": true
+        },
+        "code_edit_64k": {
+          "prefill_ms": 597.0,
+          "eff_pf_tps": 99554.3,
+          "decode_tps": 165.9,
+          "out_tokens": 325,
+          "accept_pct": 67.3,
+          "total_ms": 2583.2,
+          "pass": true
+        },
+        "math_finance_64k": {
+          "prefill_ms": 607.0,
+          "eff_pf_tps": 97541.2,
+          "decode_tps": 83.1,
+          "out_tokens": 256,
+          "accept_pct": 2.1,
+          "total_ms": 3709.5,
+          "pass": true
+        },
+        "spec_table_64k": {
+          "prefill_ms": 668.4,
+          "eff_pf_tps": 88829.5,
+          "decode_tps": 80.3,
+          "out_tokens": 181,
+          "accept_pct": 0.0,
+          "total_ms": 2967.1,
+          "pass": true
+        }
+      }
+    }
+  ],
+  "multi_user": [
+    {
+      "config": "IQ3_S Continuous Batching (np=4, Q8_0 KV, 0 MB draft)",
+      "n_parallel": 4,
+      "aggregate_raw_context_tokens": 262144,
+      "cuda_kv_mib_total": 646.0,
+      "cuda_kv_mib_per_slot": 161.5,
+      "sidecar_vram_mib": 116.65,
+      "total_photon_scan_ms": 402.7,
+      "server_wall_s": 9.963,
+      "total_output_tokens": 1063,
+      "e2e_aggregate_tok_s": 106.7,
+      "decode_aggregate_tok_s": 147.6,
+      "mean_per_user_decode_tps": 50.9,
+      "pass_score": "4/4",
+      "users": [
+        {
+          "job": "user1:code_refactor_64k",
+          "pass": true,
+          "out_tokens": 420,
+          "prompt_ms": 2485.7,
+          "decode_ms": 7459.2,
+          "user_decode_tps": 56.2,
+          "wall_ms": 9961.9,
+          "draft_n": 0,
+          "draft_acc": 0
+        },
+        {
+          "job": "user2:code_edit_64k",
+          "pass": true,
+          "out_tokens": 325,
+          "prompt_ms": 2761.9,
+          "decode_ms": 6026.9,
+          "user_decode_tps": 53.8,
+          "wall_ms": 8805.0,
+          "draft_n": 0,
+          "draft_acc": 0
+        },
+        {
+          "job": "user3:math_finance_64k",
+          "pass": true,
+          "out_tokens": 137,
+          "prompt_ms": 1943.3,
+          "decode_ms": 2808.2,
+          "user_decode_tps": 48.4,
+          "wall_ms": 5678.0,
+          "draft_n": 0,
+          "draft_acc": 0
+        },
+        {
+          "job": "user4:spec_table_64k",
+          "pass": true,
+          "out_tokens": 181,
+          "prompt_ms": 2485.3,
+          "decode_ms": 3981.7,
+          "user_decode_tps": 45.2,
+          "wall_ms": 6481.8,
+          "draft_n": 0,
+          "draft_acc": 0
+        }
+      ]
+    },
+    {
+      "config": "IQ3_S Continuous Batching (np=8, Q8_0 KV, 0 MB draft)",
+      "n_parallel": 8,
+      "aggregate_raw_context_tokens": 524288,
+      "cuda_kv_mib_total": 1292.0,
+      "cuda_kv_mib_per_slot": 161.5,
+      "sidecar_vram_mib": 116.65,
+      "total_photon_scan_ms": 817.0,
+      "server_wall_s": 31.213,
+      "total_output_tokens": 2144,
+      "e2e_aggregate_tok_s": 68.7,
+      "decode_aggregate_tok_s": 78.7,
+      "mean_per_user_decode_tps": 21.2,
+      "pass_score": "8/8",
+      "users": [
+        {
+          "job": "user1:code_refactor_64k",
+          "pass": true,
+          "out_tokens": 420,
+          "prompt_ms": 2896.9,
+          "decode_ms": 28212.1,
+          "user_decode_tps": 14.9,
+          "wall_ms": 31145.7,
+          "draft_n": 0,
+          "draft_acc": 0
+        },
+        {
+          "job": "user2:code_edit_64k",
+          "pass": true,
+          "out_tokens": 325,
+          "prompt_ms": 3019.6,
+          "decode_ms": 20464.1,
+          "user_decode_tps": 15.8,
+          "wall_ms": 25349.3,
+          "draft_n": 0,
+          "draft_acc": 0
+        },
+        {
+          "job": "user3:math_finance_64k",
+          "pass": true,
+          "out_tokens": 137,
+          "prompt_ms": 3532.1,
+          "decode_ms": 3965.2,
+          "user_decode_tps": 34.3,
+          "wall_ms": 9362.5,
+          "draft_n": 0,
+          "draft_acc": 0
+        },
+        {
+          "job": "user4:spec_table_64k",
+          "pass": true,
+          "out_tokens": 181,
+          "prompt_ms": 3973.0,
+          "decode_ms": 8037.8,
+          "user_decode_tps": 22.4,
+          "wall_ms": 12045.6,
+          "draft_n": 0,
+          "draft_acc": 0
+        },
+        {
+          "job": "user5:code_refactor_64k",
+          "pass": true,
+          "out_tokens": 420,
+          "prompt_ms": 2542.0,
+          "decode_ms": 25694.6,
+          "user_decode_tps": 16.3,
+          "wall_ms": 31209.2,
+          "draft_n": 0,
+          "draft_acc": 0
+        },
+        {
+          "job": "user6:code_edit_64k",
+          "pass": true,
+          "out_tokens": 325,
+          "prompt_ms": 3947.5,
+          "decode_ms": 20464.5,
+          "user_decode_tps": 15.8,
+          "wall_ms": 25346.6,
+          "draft_n": 0,
+          "draft_acc": 0
+        },
+        {
+          "job": "user7:math_finance_64k",
+          "pass": true,
+          "out_tokens": 155,
+          "prompt_ms": 1447.0,
+          "decode_ms": 5031.4,
+          "user_decode_tps": 30.6,
+          "wall_ms": 10545.5,
+          "draft_n": 0,
+          "draft_acc": 0
+        },
+        {
+          "job": "user8:spec_table_64k",
+          "pass": true,
+          "out_tokens": 181,
+          "prompt_ms": 2896.6,
+          "decode_ms": 9047.3,
+          "user_decode_tps": 19.9,
+          "wall_ms": 11976.3,
+          "draft_n": 0,
+          "draft_acc": 0
+        }
+      ]
+    },
+    {
+      "config": "IQ3_S + DSpark-Q5_K_M n=5 (np=4, Q8_0 KV, 245 MiB draft)",
+      "n_parallel": 4,
+      "aggregate_raw_context_tokens": 262144,
+      "cuda_kv_mib_total": 646.0,
+      "cuda_kv_mib_per_slot": 161.5,
+      "sidecar_vram_mib": 116.65,
+      "total_photon_scan_ms": 371.3,
+      "server_wall_s": 6.89,
+      "total_output_tokens": 1118,
+      "e2e_aggregate_tok_s": 162.3,
+      "decode_aggregate_tok_s": 242.5,
+      "mean_per_user_decode_tps": 63.2,
+      "pass_score": "4/4",
+      "users": [
+        {
+          "job": "user1:code_refactor_64k",
+          "pass": true,
+          "out_tokens": 420,
+          "prompt_ms": 1747.2,
+          "decode_ms": 5126.1,
+          "user_decode_tps": 81.7,
+          "wall_ms": 6889.2,
+          "draft_n": 386,
+          "draft_acc": 341
+        },
+        {
+          "job": "user2:code_edit_64k",
+          "pass": true,
+          "out_tokens": 325,
+          "prompt_ms": 1450.0,
+          "decode_ms": 4301.2,
+          "user_decode_tps": 75.3,
+          "wall_ms": 6381.7,
+          "draft_n": 285,
+          "draft_acc": 267
+        },
+        {
+          "job": "user3:math_finance_64k",
+          "pass": true,
+          "out_tokens": 192,
+          "prompt_ms": 1746.8,
+          "decode_ms": 3684.4,
+          "user_decode_tps": 51.8,
+          "wall_ms": 5446.2,
+          "draft_n": 245,
+          "draft_acc": 142
+        },
+        {
+          "job": "user4:spec_table_64k",
+          "pass": true,
+          "out_tokens": 181,
+          "prompt_ms": 2279.7,
+          "decode_ms": 4091.4,
+          "user_decode_tps": 44.0,
+          "wall_ms": 6385.7,
+          "draft_n": 280,
+          "draft_acc": 124
+        }
+      ]
+    },
+    {
+      "config": "IQ3_S + DSpark-Q5_K_M n=5 (np=8, Q8_0 KV, 245 MiB draft)",
+      "n_parallel": 8,
+      "aggregate_raw_context_tokens": 524288,
+      "cuda_kv_mib_total": 1292.0,
+      "cuda_kv_mib_per_slot": 161.5,
+      "sidecar_vram_mib": 116.65,
+      "total_photon_scan_ms": 738.4,
+      "server_wall_s": 15.879,
+      "total_output_tokens": 2121,
+      "e2e_aggregate_tok_s": 133.6,
+      "decode_aggregate_tok_s": 167.7,
+      "mean_per_user_decode_tps": 28.0,
+      "pass_score": "8/8",
+      "users": [
+        {
+          "job": "user1:code_refactor_64k",
+          "pass": true,
+          "out_tokens": 420,
+          "prompt_ms": 2152.3,
+          "decode_ms": 13553.5,
+          "user_decode_tps": 30.9,
+          "wall_ms": 15740.9,
+          "draft_n": 376,
+          "draft_acc": 343
+        },
+        {
+          "job": "user2:code_edit_64k",
+          "pass": true,
+          "out_tokens": 320,
+          "prompt_ms": 2491.0,
+          "decode_ms": 10086.3,
+          "user_decode_tps": 31.6,
+          "wall_ms": 14007.5,
+          "draft_n": 285,
+          "draft_acc": 262
+        },
+        {
+          "job": "user3:math_finance_64k",
+          "pass": true,
+          "out_tokens": 137,
+          "prompt_ms": 3041.1,
+          "decode_ms": 5702.0,
+          "user_decode_tps": 23.9,
+          "wall_ms": 8776.6,
+          "draft_n": 150,
+          "draft_acc": 107
+        },
+        {
+          "job": "user4:spec_table_64k",
+          "pass": true,
+          "out_tokens": 181,
+          "prompt_ms": 3232.4,
+          "decode_ms": 10086.2,
+          "user_decode_tps": 17.8,
+          "wall_ms": 14005.4,
+          "draft_n": 285,
+          "draft_acc": 123
+        },
+        {
+          "job": "user5:code_refactor_64k",
+          "pass": true,
+          "out_tokens": 420,
+          "prompt_ms": 3148.1,
+          "decode_ms": 11298.5,
+          "user_decode_tps": 37.1,
+          "wall_ms": 15874.7,
+          "draft_n": 382,
+          "draft_acc": 342
+        },
+        {
+          "job": "user6:code_edit_64k",
+          "pass": true,
+          "out_tokens": 325,
+          "prompt_ms": 1773.4,
+          "decode_ms": 9344.6,
+          "user_decode_tps": 34.7,
+          "wall_ms": 14279.6,
+          "draft_n": 285,
+          "draft_acc": 267
+        },
+        {
+          "job": "user7:math_finance_64k",
+          "pass": true,
+          "out_tokens": 137,
+          "prompt_ms": 2684.3,
+          "decode_ms": 4374.8,
+          "user_decode_tps": 31.1,
+          "wall_ms": 9308.1,
+          "draft_n": 150,
+          "draft_acc": 107
+        },
+        {
+          "job": "user8:spec_table_64k",
+          "pass": true,
+          "out_tokens": 181,
+          "prompt_ms": 2151.9,
+          "decode_ms": 10674.8,
+          "user_decode_tps": 16.9,
+          "wall_ms": 12857.1,
+          "draft_n": 265,
+          "draft_acc": 127
+        }
+      ]
+    }
+  ]
+}

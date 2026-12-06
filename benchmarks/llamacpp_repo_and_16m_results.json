@@ -1,0 +1,128 @@
+{
+  "llamacpp_repo": {
+    "n_files": 221,
+    "repo_chars": 3955455,
+    "repo_tokens": 1572529,
+    "compress_ms": 417.4,
+    "peak_pytorch_mib": 328.6,
+    "score": "1/5",
+    "tasks": [
+      {
+        "task": "cuda_mmvq_limits",
+        "mode": "1-hop cached",
+        "scan_ms": 214.8,
+        "prefill_ms": 768.8,
+        "eff_cached_tok_s": 2045456.3,
+        "decode_tps": 108.1,
+        "out_tokens": 160,
+        "total_ms": 2244.7,
+        "pass": false,
+        "preview": "The provided snippet is truncated and does not contain the full body of `get_mmvq_mmid_max_batch_turing_plus`, so the exact integer limits for `GGML_TYPE_IQ2_S`, `GGML_TYPE_IQ3_S`, `GGML_TYPE_NVFP4`, and `GGML_TYPE_Q3_K`"
+      },
+      {
+        "task": "iswa_kv_architecture",
+        "mode": "1-hop cached",
+        "scan_ms": 29.6,
+        "prefill_ms": 560.5,
+        "eff_cached_tok_s": 2805613.6,
+        "decode_tps": 162.9,
+        "out_tokens": 69,
+        "total_ms": 1016.1,
+        "pass": true,
+        "preview": "The two accessor methods called on `mem_other` cast to `llama_kv_cache_iswa *` are `get_base()` and `get_swa()`. The SWA enum constant passed when initializing the base non-SWA cache is `LLAMA_SWA_TYPE_NONE`."
+      },
+      {
+        "task": "speculative_cascade_api",
+        "mode": "1-hop cached",
+        "scan_ms": 28.3,
+        "prefill_ms": 568.5,
+        "eff_cached_tok_s": 2766226.6,
+        "decode_tps": 194.6,
+        "out_tokens": 36,
+        "total_ms": 787.1,
+        "pass": false,
+        "preview": "The struct is `common_speculative`, and the function that creates and returns `common_speculative *` is `common_speculative_init`."
+      },
+      {
+        "task": "crossfile_2hop_vdr_macro",
+        "mode": "1-hop vs 2-hop",
+        "one_hop_pass": false,
+        "two_hop_pass": false,
+        "scan_ms": 46.1,
+        "prefill_ms": 1179.7,
+        "decode_tps": 132.0,
+        "out_tokens": 160,
+        "total_ms": 2610.4,
+        "pass": false,
+        "preview": "I can\u2019t verify the exact macro from the pasted snippets alone, because the relevant `get_vdr_mmvq` body and the `#define` for the IQ2_S case are not present in the provided text.\n\nWhat I can report from the visible snipp"
+      },
+      {
+        "task": "live_cpp_refactor_mmvq",
+        "mode": "1-hop cached",
+        "scan_ms": 24.8,
+        "prefill_ms": 553.8,
+        "eff_cached_tok_s": 2839561.5,
+        "decode_tps": 163.1,
+        "out_tokens": 109,
+        "total_ms": 1255.2,
+        "pass": false,
+        "preview": "__device__ int get_mmvq_mmid_max_batch_turing_plus(ggml_type type) {\n    switch (type) {\n        case GGML_TYPE_IQ2_S:   return 7;\n        case GGML_TYPE_IQ3_S:   return 6;\n        case GGML_TYPE_IQ4_NL:  return 8;\n     "
+      }
+    ]
+  },
+  "scaling_16m": {
+    "tokens": 16000000,
+    "dense_fp16_kv_gib": 2929.69,
+    "photon_cuda_kv_mib": 85.5,
+    "sidecar_vram_mib": 116.65,
+    "kv_compression_ratio": 35087.7,
+    "eff_bits_per_elem": 0.000456,
+    "peak_pytorch_build_mib": 1550.2,
+    "peak_pytorch_scan_mib": 1805.4,
+    "turns": [
+      {
+        "turn": "Turn 1 (Cold 16M, depth 23%)",
+        "cold": true,
+        "compress_ms": 2073.1,
+        "scan_ms": 108.4,
+        "base_prefill_ms": 536.2,
+        "ttft_ms": 2717.7,
+        "eff_prefill_tok_s": 5887337.7,
+        "decode_tps": 121.2,
+        "total_ms": 2795.9,
+        "expected": "HYPERCOSMOS-16000K",
+        "output": "HYPERCOSMOS-16000K",
+        "pass": true
+      },
+      {
+        "turn": "Turn 2 (Cached 16M, depth 61%)",
+        "cold": false,
+        "compress_ms": 0.0,
+        "scan_ms": 111.5,
+        "base_prefill_ms": 505.8,
+        "ttft_ms": 617.3,
+        "eff_prefill_tok_s": 25919112.0,
+        "decode_tps": 93.1,
+        "total_ms": 698.1,
+        "expected": "19.75",
+        "output": "19.75 Kelvin",
+        "pass": true
+      },
+      {
+        "turn": "Turn 3 (Cached 16M, depth 88%)",
+        "cold": false,
+        "compress_ms": 0.0,
+        "scan_ms": 96.4,
+        "base_prefill_ms": 525.7,
+        "ttft_ms": 622.1,
+        "eff_prefill_tok_s": 25718767.2,
+        "decode_tps": 138.0,
+        "total_ms": 710.7,
+        "expected": "ZIRCON-16M-V9",
+        "output": "ZIRCON-16M-V9",
+        "pass": true
+      }
+    ],
+    "score": "3/3"
+  }
+}

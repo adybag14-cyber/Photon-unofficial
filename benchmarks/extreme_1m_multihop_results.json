@@ -1,0 +1,239 @@
+{
+  "scale_64k_to_1m": [
+    {
+      "raw_tokens": 65536,
+      "reconstructed_tokens": 1343,
+      "compress_ms": 197.9,
+      "scan_ms": 171.6,
+      "base_prefill_ms": 582.8,
+      "total_prefill_ms": 955.3,
+      "effective_prefill_tok_s": 68605.0,
+      "cuda_kv_mib": 85.5,
+      "dense_fp16_kv_mib": 12000.0,
+      "eff_bits_per_elem": 0.114,
+      "kv_compression_x": 140.4,
+      "peak_pytorch_vram_mib": 227.4,
+      "decode_tps": 64.3,
+      "expected": "ZEPHYR-6401",
+      "output": "ZEPHYR-6401",
+      "pass": true
+    },
+    {
+      "raw_tokens": 131072,
+      "reconstructed_tokens": 1359,
+      "compress_ms": 24.3,
+      "scan_ms": 22.4,
+      "base_prefill_ms": 594.7,
+      "total_prefill_ms": 648.8,
+      "effective_prefill_tok_s": 202027.2,
+      "cuda_kv_mib": 85.5,
+      "dense_fp16_kv_mib": 24000.0,
+      "eff_bits_per_elem": 0.057,
+      "kv_compression_x": 280.7,
+      "peak_pytorch_vram_mib": 244.5,
+      "decode_tps": 91.2,
+      "expected": "PULSAR-1282",
+      "output": "PULSAR-1282",
+      "pass": true
+    },
+    {
+      "raw_tokens": 262144,
+      "reconstructed_tokens": 1375,
+      "compress_ms": 34.7,
+      "scan_ms": 24.6,
+      "base_prefill_ms": 564.7,
+      "total_prefill_ms": 634.5,
+      "effective_prefill_tok_s": 413137.6,
+      "cuda_kv_mib": 85.5,
+      "dense_fp16_kv_mib": 48000.0,
+      "eff_bits_per_elem": 0.0285,
+      "kv_compression_x": 561.4,
+      "peak_pytorch_vram_mib": 252.0,
+      "decode_tps": 75.6,
+      "expected": "NEBULA-2563",
+      "output": "NEBULA-2563",
+      "pass": true
+    },
+    {
+      "raw_tokens": 524288,
+      "reconstructed_tokens": 1359,
+      "compress_ms": 69.4,
+      "scan_ms": 20.6,
+      "base_prefill_ms": 509.2,
+      "total_prefill_ms": 621.6,
+      "effective_prefill_tok_s": 843406.2,
+      "cuda_kv_mib": 85.5,
+      "dense_fp16_kv_mib": 96000.0,
+      "eff_bits_per_elem": 0.01425,
+      "kv_compression_x": 1122.8,
+      "peak_pytorch_vram_mib": 265.0,
+      "decode_tps": 66.3,
+      "expected": "MAGNETAR-5124",
+      "output": "MAGNETAR-5124",
+      "pass": true
+    },
+    {
+      "raw_tokens": 1000000,
+      "reconstructed_tokens": 1359,
+      "compress_ms": 138.0,
+      "scan_ms": 25.1,
+      "base_prefill_ms": 591.4,
+      "total_prefill_ms": 806.8,
+      "effective_prefill_tok_s": 1239453.5,
+      "cuda_kv_mib": 85.5,
+      "dense_fp16_kv_mib": 183105.5,
+      "eff_bits_per_elem": 0.00747,
+      "kv_compression_x": 2141.6,
+      "peak_pytorch_vram_mib": 288.3,
+      "decode_tps": 73.6,
+      "expected": "HYPERION-1000K",
+      "output": "HYPERION-1000K",
+      "pass": true
+    },
+    {
+      "raw_tokens": 2000000,
+      "reconstructed_tokens": 1359,
+      "compress_ms": 244.0,
+      "scan_ms": 22.8,
+      "base_prefill_ms": 535.6,
+      "total_prefill_ms": 886.6,
+      "effective_prefill_tok_s": 2255858.3,
+      "cuda_kv_mib": 85.5,
+      "dense_fp16_kv_mib": 366210.9,
+      "eff_bits_per_elem": 0.00374,
+      "kv_compression_x": 4283.2,
+      "peak_pytorch_vram_mib": 350.0,
+      "decode_tps": 72.5,
+      "expected": "ANDROMEDA-2000K",
+      "output": "ANDROMEDA-2000K",
+      "pass": true
+    }
+  ],
+  "session_cache_1m": [
+    {
+      "turn": "Turn 2 (14% depth)",
+      "context_tokens": 2000000,
+      "compress_ms": 0.0,
+      "scan_ms": 35.2,
+      "base_prefill_ms": 578.9,
+      "ttft_ms": 614.0,
+      "effective_prefill_tok_s": 3257063.8,
+      "expected": "742.5",
+      "output": "742.5 kPa",
+      "pass": true
+    },
+    {
+      "turn": "Turn 3 (76% depth)",
+      "context_tokens": 2000000,
+      "compress_ms": 0.0,
+      "scan_ms": 31.9,
+      "base_prefill_ms": 575.8,
+      "ttft_ms": 607.7,
+      "effective_prefill_tok_s": 3291004.4,
+      "expected": "CRYO-SAX-889",
+      "output": "CRYO-SAX-889",
+      "pass": true
+    },
+    {
+      "turn": "Turn 4 (91% depth)",
+      "context_tokens": 2000000,
+      "compress_ms": 0.0,
+      "scan_ms": 30.4,
+      "base_prefill_ms": 587.2,
+      "ttft_ms": 617.6,
+      "effective_prefill_tok_s": 3238085.6,
+      "expected": "19:42:15",
+      "output": "19:42:15 UTC",
+      "pass": true
+    }
+  ],
+  "multihop_1_vs_2": {
+    "hop1_score": "0/4",
+    "hop2_score": "4/4",
+    "cases": [
+      {
+        "name": "blind_2hop_64k_aurora",
+        "raw_tokens": 65536,
+        "expected": "COBALT-LOTUS-917",
+        "hop1_pass": false,
+        "hop1_out": "KESTREL-44",
+        "bridge_extracted": "KESTREL-44",
+        "hop2_pass": true,
+        "hop2_out": "COBALT-LOTUS-917",
+        "hop2_rescan_ms": 16.9,
+        "hop2_total_ms": 1322.4
+      },
+      {
+        "name": "blind_2hop_64k_helios",
+        "raw_tokens": 65536,
+        "expected": "1548.51",
+        "hop1_pass": false,
+        "hop1_out": "29.7 Earth years",
+        "bridge_extracted": "VALKYRIE-77",
+        "hop2_pass": true,
+        "hop2_out": "1548.51 nm",
+        "hop2_rescan_ms": 17.4,
+        "hop2_total_ms": 1333.8
+      },
+      {
+        "name": "blind_2hop_256k_trench",
+        "raw_tokens": 262144,
+        "expected": "OMEGA-19",
+        "hop1_pass": false,
+        "hop1_out": "NORDIC-GENOME-7",
+        "bridge_extracted": "NORDIC-GENOME-7",
+        "hop2_pass": true,
+        "hop2_out": "OMEGA-19",
+        "hop2_rescan_ms": 15.7,
+        "hop2_total_ms": 1375.6
+      },
+      {
+        "name": "blind_2hop_1m_titan",
+        "raw_tokens": 1000000,
+        "expected": "CHE-482-910",
+        "hop1_pass": false,
+        "hop1_out": "MERIDIAN-SPV-302",
+        "bridge_extracted": "MERIDIAN-SPV-302",
+        "hop2_pass": true,
+        "hop2_out": "CHE-482-910",
+        "hop2_rescan_ms": 21.1,
+        "hop2_total_ms": 1528.9
+      }
+    ]
+  },
+  "summarization_fix": {
+    "score": "2/3",
+    "cases": [
+      {
+        "name": "summarize_shipment_4k",
+        "raw_tokens": 3938,
+        "rec_tokens": 2849,
+        "hops": 1,
+        "prefill_ms": 1300.3,
+        "decode_tps": 59.8,
+        "pass": true,
+        "final_answer": "\u4ee5\u4e0b\u306f\u78ba\u5b9a\u3057\u305fSHIPMENT UPDATE\u306e\u5185\u5bb9\u3067\u3059\u3002\n\n- \u7a4d\u8377: \u533b\u85ac\u54c1\uff08medical supplies\uff09\n- \u914d\u9001\u624b\u6bb5: \u81ea\u8ee2\u8eca\uff08bicycle\uff09\n- \u5c4a\u3051\u5148: \u30af\u30ea\u30cb\u30c3\u30af\uff08clinic\uff09"
+      },
+      {
+        "name": "summarize_shipment_16k",
+        "raw_tokens": 15510,
+        "rec_tokens": 2897,
+        "hops": 2,
+        "prefill_ms": 1139.9,
+        "decode_tps": 119.3,
+        "pass": false,
+        "final_answer": "- \u7a4d\u8377: jewelry\n- \u914d\u9001\u624b\u6bb5: truck\n- \u5c4a\u3051\u5148: harbor\n\n- \u7a4d\u8377: medical supplies\n- \u914d\u9001\u624b\u6bb5: \uff08\u672a\u8a18\u8f09\uff09\n- \u5c4a\u3051\u5148: \uff08\u672a\u8a18\u8f09\uff09\n\n- \u7a4d\u8377: \uff08\u672a\u8a18\u8f09\uff09\n- \u914d\u9001\u624b\u6bb5: bicycle\n- \u5c4a\u3051\u5148: \uff08\u672a\u8a18\u8f09\uff09\n\n- \u7a4d\u8377: \uff08\u672a\u8a18\u8f09\uff09\n- \u914d\u9001\u624b\u6bb5: \uff08\u672a\u8a18\u8f09\uff09\n- \u5c4a\u3051\u5148: clinic"
+      },
+      {
+        "name": "summarize_shipment_32k",
+        "raw_tokens": 30364,
+        "rec_tokens": 2897,
+        "hops": 1,
+        "prefill_ms": 1117.1,
+        "decode_tps": 64.3,
+        "pass": true,
+        "final_answer": "- \u7a4d\u8377: \u533b\u7642\u7528\u54c1\n- \u914d\u9001\u624b\u6bb5: \u81ea\u8ee2\u8eca\n- \u5c4a\u3051\u5148: \u30af\u30ea\u30cb\u30c3\u30af"
+      }
+    ]
+  }
+}

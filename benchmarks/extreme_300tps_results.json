@@ -1,0 +1,380 @@
+{
+  "profiles": [
+    {
+      "config": "IQ3_S Direct (No Spec, Q8_0 KV)",
+      "cuda_kv_mib": 161.5,
+      "sidecar_vram_mib": 116.65,
+      "mean_decode_tps": 93.2,
+      "peak_decode_tps": 93.9,
+      "mean_accept_pct": 0.0,
+      "suite_score": "4/4",
+      "workloads": {
+        "code_refactor_64k": {
+          "prefill_ms": 917.6,
+          "eff_pf_tps": 64662.2,
+          "decode_tps": 93.5,
+          "out_tokens": 420,
+          "accept_pct": 0.0,
+          "total_ms": 5401.1,
+          "pass": true
+        },
+        "code_edit_64k": {
+          "prefill_ms": 537.0,
+          "eff_pf_tps": 110669.4,
+          "decode_tps": 93.9,
+          "out_tokens": 325,
+          "accept_pct": 0.0,
+          "total_ms": 4009.9,
+          "pass": true
+        },
+        "math_finance_64k": {
+          "prefill_ms": 539.7,
+          "eff_pf_tps": 109709.0,
+          "decode_tps": 92.8,
+          "out_tokens": 137,
+          "accept_pct": 0.0,
+          "total_ms": 2025.4,
+          "pass": true
+        },
+        "spec_table_64k": {
+          "prefill_ms": 545.9,
+          "eff_pf_tps": 108763.8,
+          "decode_tps": 92.8,
+          "out_tokens": 181,
+          "accept_pct": 0.0,
+          "total_ms": 2504.1,
+          "pass": true
+        }
+      }
+    },
+    {
+      "config": "IQ3_S + DSpark-Q8_0 n=4 (Q8_0 KV, 161.5 MiB)",
+      "cuda_kv_mib": 161.5,
+      "sidecar_vram_mib": 116.65,
+      "mean_decode_tps": 176.9,
+      "peak_decode_tps": 203.9,
+      "mean_accept_pct": 77.4,
+      "suite_score": "4/4",
+      "workloads": {
+        "code_refactor_64k": {
+          "prefill_ms": 573.3,
+          "eff_pf_tps": 103496.4,
+          "decode_tps": 197.2,
+          "out_tokens": 420,
+          "accept_pct": 91.6,
+          "total_ms": 2703.6,
+          "pass": true
+        },
+        "code_edit_64k": {
+          "prefill_ms": 549.9,
+          "eff_pf_tps": 108081.6,
+          "decode_tps": 203.9,
+          "out_tokens": 325,
+          "accept_pct": 94.5,
+          "total_ms": 2168.2,
+          "pass": true
+        },
+        "math_finance_64k": {
+          "prefill_ms": 539.9,
+          "eff_pf_tps": 109679.6,
+          "decode_tps": 167.4,
+          "out_tokens": 137,
+          "accept_pct": 69.4,
+          "total_ms": 1378.6,
+          "pass": true
+        },
+        "spec_table_64k": {
+          "prefill_ms": 540.3,
+          "eff_pf_tps": 109886.3,
+          "decode_tps": 139.1,
+          "out_tokens": 181,
+          "accept_pct": 53.9,
+          "total_ms": 1859.0,
+          "pass": true
+        }
+      }
+    },
+    {
+      "config": "IQ3_S + DSpark-Q8_0 n=5 (Q8_0 KV, 161.5 MiB)",
+      "cuda_kv_mib": 161.5,
+      "sidecar_vram_mib": 116.65,
+      "mean_decode_tps": 193.9,
+      "peak_decode_tps": 238.7,
+      "mean_accept_pct": 75.0,
+      "suite_score": "4/4",
+      "workloads": {
+        "code_refactor_64k": {
+          "prefill_ms": 531.0,
+          "eff_pf_tps": 111729.1,
+          "decode_tps": 225.2,
+          "out_tokens": 420,
+          "accept_pct": 92.5,
+          "total_ms": 2396.7,
+          "pass": true
+        },
+        "code_edit_64k": {
+          "prefill_ms": 527.2,
+          "eff_pf_tps": 112741.8,
+          "decode_tps": 238.7,
+          "out_tokens": 325,
+          "accept_pct": 93.7,
+          "total_ms": 1912.3,
+          "pass": true
+        },
+        "math_finance_64k": {
+          "prefill_ms": 531.3,
+          "eff_pf_tps": 111453.1,
+          "decode_tps": 177.2,
+          "out_tokens": 137,
+          "accept_pct": 68.4,
+          "total_ms": 1325.9,
+          "pass": true
+        },
+        "spec_table_64k": {
+          "prefill_ms": 535.1,
+          "eff_pf_tps": 110968.9,
+          "decode_tps": 134.5,
+          "out_tokens": 181,
+          "accept_pct": 45.5,
+          "total_ms": 1898.3,
+          "pass": true
+        }
+      }
+    },
+    {
+      "config": "IQ3_S + DSpark-Q8_0 n=7 (Q8_0 KV, 161.5 MiB)",
+      "cuda_kv_mib": 161.5,
+      "sidecar_vram_mib": 116.65,
+      "mean_decode_tps": 194.3,
+      "peak_decode_tps": 255.8,
+      "mean_accept_pct": 65.1,
+      "suite_score": "4/4",
+      "workloads": {
+        "code_refactor_64k": {
+          "prefill_ms": 541.1,
+          "eff_pf_tps": 109644.8,
+          "decode_tps": 240.1,
+          "out_tokens": 420,
+          "accept_pct": 85.9,
+          "total_ms": 2291.7,
+          "pass": true
+        },
+        "code_edit_64k": {
+          "prefill_ms": 513.6,
+          "eff_pf_tps": 115715.3,
+          "decode_tps": 255.8,
+          "out_tokens": 325,
+          "accept_pct": 90.9,
+          "total_ms": 1808.0,
+          "pass": true
+        },
+        "math_finance_64k": {
+          "prefill_ms": 547.0,
+          "eff_pf_tps": 108250.4,
+          "decode_tps": 151.1,
+          "out_tokens": 137,
+          "accept_pct": 46.4,
+          "total_ms": 1471.6,
+          "pass": true
+        },
+        "spec_table_64k": {
+          "prefill_ms": 519.3,
+          "eff_pf_tps": 114340.1,
+          "decode_tps": 130.3,
+          "out_tokens": 181,
+          "accept_pct": 37.1,
+          "total_ms": 1935.3,
+          "pass": true
+        }
+      }
+    },
+    {
+      "config": "IQ3_S + DSpark-Q8_0 n=7 (F16 KV, 304.0 MiB)",
+      "cuda_kv_mib": 304.0,
+      "sidecar_vram_mib": 116.65,
+      "mean_decode_tps": 205.0,
+      "peak_decode_tps": 258.7,
+      "mean_accept_pct": 65.9,
+      "suite_score": "4/4",
+      "workloads": {
+        "code_refactor_64k": {
+          "prefill_ms": 585.1,
+          "eff_pf_tps": 101400.1,
+          "decode_tps": 249.3,
+          "out_tokens": 420,
+          "accept_pct": 84.2,
+          "total_ms": 2271.1,
+          "pass": true
+        },
+        "code_edit_64k": {
+          "prefill_ms": 579.6,
+          "eff_pf_tps": 102543.2,
+          "decode_tps": 258.7,
+          "out_tokens": 325,
+          "accept_pct": 88.6,
+          "total_ms": 1876.1,
+          "pass": true
+        },
+        "math_finance_64k": {
+          "prefill_ms": 597.2,
+          "eff_pf_tps": 99155.0,
+          "decode_tps": 166.8,
+          "out_tokens": 147,
+          "accept_pct": 48.9,
+          "total_ms": 1515.0,
+          "pass": true
+        },
+        "spec_table_64k": {
+          "prefill_ms": 604.2,
+          "eff_pf_tps": 98273.0,
+          "decode_tps": 145.4,
+          "out_tokens": 182,
+          "accept_pct": 41.9,
+          "total_ms": 1932.8,
+          "pass": true
+        }
+      }
+    },
+    {
+      "config": "IQ3_S + DSpark-BF16 n=7 (F16 KV, 304.0 MiB)",
+      "cuda_kv_mib": 304.0,
+      "sidecar_vram_mib": 116.65,
+      "mean_decode_tps": 198.2,
+      "peak_decode_tps": 248.0,
+      "mean_accept_pct": 65.9,
+      "suite_score": "4/4",
+      "workloads": {
+        "code_refactor_64k": {
+          "prefill_ms": 568.5,
+          "eff_pf_tps": 104371.4,
+          "decode_tps": 241.7,
+          "out_tokens": 420,
+          "accept_pct": 84.2,
+          "total_ms": 2307.5,
+          "pass": true
+        },
+        "code_edit_64k": {
+          "prefill_ms": 545.5,
+          "eff_pf_tps": 108942.1,
+          "decode_tps": 248.0,
+          "out_tokens": 325,
+          "accept_pct": 88.6,
+          "total_ms": 1896.8,
+          "pass": true
+        },
+        "math_finance_64k": {
+          "prefill_ms": 565.8,
+          "eff_pf_tps": 104645.3,
+          "decode_tps": 160.7,
+          "out_tokens": 147,
+          "accept_pct": 48.9,
+          "total_ms": 1521.7,
+          "pass": true
+        },
+        "spec_table_64k": {
+          "prefill_ms": 585.5,
+          "eff_pf_tps": 101408.5,
+          "decode_tps": 142.5,
+          "out_tokens": 182,
+          "accept_pct": 41.9,
+          "total_ms": 1903.3,
+          "pass": true
+        }
+      }
+    },
+    {
+      "config": "IQ3_S + Ngram-Simple n=16 (Q8_0 KV, 0MB draft)",
+      "cuda_kv_mib": 161.5,
+      "sidecar_vram_mib": 116.65,
+      "mean_decode_tps": 135.7,
+      "peak_decode_tps": 234.7,
+      "mean_accept_pct": 43.6,
+      "suite_score": "4/4",
+      "workloads": {
+        "code_refactor_64k": {
+          "prefill_ms": 559.7,
+          "eff_pf_tps": 106004.5,
+          "decode_tps": 130.1,
+          "out_tokens": 420,
+          "accept_pct": 47.2,
+          "total_ms": 3785.4,
+          "pass": true
+        },
+        "code_edit_64k": {
+          "prefill_ms": 530.4,
+          "eff_pf_tps": 112057.6,
+          "decode_tps": 234.7,
+          "out_tokens": 325,
+          "accept_pct": 83.7,
+          "total_ms": 1932.9,
+          "pass": true
+        },
+        "math_finance_64k": {
+          "prefill_ms": 535.9,
+          "eff_pf_tps": 110490.8,
+          "decode_tps": 91.1,
+          "out_tokens": 137,
+          "accept_pct": 0.0,
+          "total_ms": 2047.4,
+          "pass": true
+        },
+        "spec_table_64k": {
+          "prefill_ms": 553.6,
+          "eff_pf_tps": 107249.8,
+          "decode_tps": 86.8,
+          "out_tokens": 181,
+          "accept_pct": 0.0,
+          "total_ms": 2646.0,
+          "pass": true
+        }
+      }
+    },
+    {
+      "config": "IQ3_S + Ngram-MapK4V n=24 (Q8_0 KV, 0MB draft)",
+      "cuda_kv_mib": 161.5,
+      "sidecar_vram_mib": 116.65,
+      "mean_decode_tps": 140.9,
+      "peak_decode_tps": 240.6,
+      "mean_accept_pct": 45.0,
+      "suite_score": "4/4",
+      "workloads": {
+        "code_refactor_64k": {
+          "prefill_ms": 577.5,
+          "eff_pf_tps": 102744.3,
+          "decode_tps": 136.9,
+          "out_tokens": 420,
+          "accept_pct": 51.3,
+          "total_ms": 3642.4,
+          "pass": true
+        },
+        "code_edit_64k": {
+          "prefill_ms": 512.8,
+          "eff_pf_tps": 115890.2,
+          "decode_tps": 240.6,
+          "out_tokens": 325,
+          "accept_pct": 83.7,
+          "total_ms": 1884.3,
+          "pass": true
+        },
+        "math_finance_64k": {
+          "prefill_ms": 536.0,
+          "eff_pf_tps": 110474.8,
+          "decode_tps": 96.4,
+          "out_tokens": 137,
+          "accept_pct": 0.0,
+          "total_ms": 1966.5,
+          "pass": true
+        },
+        "spec_table_64k": {
+          "prefill_ms": 506.8,
+          "eff_pf_tps": 117158.3,
+          "decode_tps": 89.6,
+          "out_tokens": 181,
+          "accept_pct": 0.0,
+          "total_ms": 2533.8,
+          "pass": true
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,116 @@
+{
+  "scale_4m_8m": [
+    {
+      "raw_tokens": 4000000,
+      "compress_ms": 640.6,
+      "scan_ms": 186.9,
+      "base_prefill_ms": 587.1,
+      "ttft_ms": 1559.2,
+      "effective_prefill_tok_s": 2565339.5,
+      "cuda_kv_mib": 85.5,
+      "dense_fp16_kv_gib": 715.3,
+      "eff_bits_per_elem": 0.001868,
+      "kv_compression_x": 8566.3,
+      "peak_pytorch_vram_mib": 523.0,
+      "output": "SUPERCLUSTER-4M",
+      "pass": true
+    },
+    {
+      "raw_tokens": 8000000,
+      "compress_ms": 920.1,
+      "scan_ms": 50.5,
+      "base_prefill_ms": 568.3,
+      "ttft_ms": 1806.5,
+      "effective_prefill_tok_s": 4428522.9,
+      "cuda_kv_mib": 85.5,
+      "dense_fp16_kv_gib": 1430.5,
+      "eff_bits_per_elem": 0.000934,
+      "kv_compression_x": 17132.7,
+      "peak_pytorch_vram_mib": 919.5,
+      "output": "COSMOS-8000K",
+      "pass": true,
+      "cached_turn2_8m": {
+        "scan_ms": 52.6,
+        "base_prefill_ms": 574.4,
+        "ttft_ms": 627.0,
+        "effective_prefill_tok_s": 12759972.5,
+        "output": "38.4 Kelvin",
+        "pass": true
+      }
+    }
+  ],
+  "compact_sub95gb_q8kv": [
+    {
+      "profile": "Q2_K_XL (8.86GB GPU, 98.0% ret) + DSpark-Q8 n=5 (Q8_0 KV)",
+      "total_gpu_vram_est_gb": 9.53,
+      "cuda_kv_mib": 161.5,
+      "sidecar_vram_mib": 116.65,
+      "mean_decode_tps": 146.8,
+      "peak_decode_tps": 197.8,
+      "mean_accept_pct": 63.7,
+      "suite_score": "2/4",
+      "workloads": {
+        "code_refactor_64k": {
+          "prefill_ms": 715.9,
+          "decode_tps": 130.9,
+          "accept_pct": 51.5,
+          "pass": false
+        },
+        "code_edit_64k": {
+          "prefill_ms": 686.5,
+          "decode_tps": 197.8,
+          "accept_pct": 95.7,
+          "pass": true
+        },
+        "math_finance_64k": {
+          "prefill_ms": 699.4,
+          "decode_tps": 135.9,
+          "accept_pct": 57.5,
+          "pass": false
+        },
+        "spec_table_64k": {
+          "prefill_ms": 618.7,
+          "decode_tps": 122.4,
+          "accept_pct": 50.0,
+          "pass": true
+        }
+      }
+    },
+    {
+      "profile": "IQ2_S (8.05GB GPU, 94.3% ret) + DSpark-Q8 n=5 (Q8_0 KV)",
+      "total_gpu_vram_est_gb": 8.72,
+      "cuda_kv_mib": 161.5,
+      "sidecar_vram_mib": 116.65,
+      "mean_decode_tps": 175.1,
+      "peak_decode_tps": 212.2,
+      "mean_accept_pct": 73.5,
+      "suite_score": "4/4",
+      "workloads": {
+        "code_refactor_64k": {
+          "prefill_ms": 670.6,
+          "decode_tps": 199.1,
+          "accept_pct": 90.7,
+          "pass": true
+        },
+        "code_edit_64k": {
+          "prefill_ms": 681.9,
+          "decode_tps": 212.2,
+          "accept_pct": 91.7,
+          "pass": true
+        },
+        "math_finance_64k": {
+          "prefill_ms": 675.0,
+          "decode_tps": 165.1,
+          "accept_pct": 63.2,
+          "pass": true
+        },
+        "spec_table_64k": {
+          "prefill_ms": 674.2,
+          "decode_tps": 123.8,
+          "accept_pct": 48.3,
+          "pass": true
+        }
+      }
+    }
+  ]
+}

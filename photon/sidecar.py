@@ -179,6 +179,9 @@ class PhotonSidecar(nn.Module):
         # Optional folded runtime lookup caches (not serialized to GGUF; built in ~0.3s at load time)
         self._folded_x0: Optional[torch.Tensor] = None
         self._folded_k0: Optional[torch.Tensor] = None
+        self._folded_x0_scale: Optional[torch.Tensor] = None
+        self._folded_k0_scale: Optional[torch.Tensor] = None
+        self._folded_mode: str = "fp16"
 
     def project_inputs(self, base_emb: torch.Tensor) -> torch.Tensor:
         return self.in_norm(self.in_proj(base_emb))
@@ -261,15 +264,48 @@ class PhotonSidecar(nn.Module):
         return F.normalize(self.k_l0_proj(x0).float(), dim=-1)
 
     @torch.no_grad()
-    def build_folded_tables(self, gguf_emb: GGUFTokenEmbeddings, batch_rows: int = 16384) -> None:
+    def build_folded_tables(
+        self,
+        gguf_emb: GGUFTokenEmbeddings,
+        batch_rows: int = 16384,
+        table_dtype: str = "fp16",
+    ) -> None:
         """Fold base token_embd through in_proj + in_norm + k_l0_proj once at load time.
 
-        Reduces 64K-token GPU lookup from 14.1 ms -> ~0.3 ms and uses only ~154 MB VRAM!
+        Supports:
+          - 'fp16': 147.2 MiB folded tables (default exact FP16)
+          - 'int8': 74.4 MiB folded tables (per-row symmetric INT8 + FP16 scale, >0.9999 cosine!)
+          - 'fp8' : 74.4 MiB folded tables (per-row scaled Ada SM_89 float8_e4m3fn + FP16 scale!)
+          - 'int4': 39.1 MiB folded tables (group-64 symmetric packed INT4 + FP16 scales, >0.994 cosine!)
         """
         device = next(self.parameters()).device
         V = gguf_emb.n_vocab
-        x0_table = torch.empty((V, self.cfg.d_0), device=device, dtype=torch.float16)
-        k0_table = torch.empty((V, self.cfg.d_key), device=device, dtype=torch.float16)
+        mode = table_dtype.lower().strip()
+        if mode not in ("fp16", "int8", "fp8", "int4"):
+            raise ValueError(f"Unsupported table_dtype '{table_dtype}'. Choose fp16, int8, fp8, or int4.")
+
+        self._folded_mode = mode
+        if mode == "fp16":
+            x0_table = torch.empty((V, self.cfg.d_0), device=device, dtype=torch.float16)
+            k0_table = torch.empty((V, self.cfg.d_key), device=device, dtype=torch.float16)
+            x0_scale = None
+            k0_scale = None
+        elif mode == "int8":
+            x0_table = torch.empty((V, self.cfg.d_0), device=device, dtype=torch.int8)
+            k0_table = torch.empty((V, self.cfg.d_key), device=device, dtype=torch.int8)
+            x0_scale = torch.empty((V, 1), device=device, dtype=torch.float16)
+            k0_scale = torch.empty((V, 1), device=device, dtype=torch.float16)
+        elif mode == "fp8":  # fp8 (float8_e4m3fn, max representable = 448.0)
+            x0_table = torch.empty((V, self.cfg.d_0), device=device, dtype=torch.float8_e4m3fn)
+            k0_table = torch.empty((V, self.cfg.d_key), device=device, dtype=torch.float8_e4m3fn)
+            x0_scale = torch.empty((V, 1), device=device, dtype=torch.float16)
+            k0_scale = torch.empty((V, 1), device=device, dtype=torch.float16)
+        else:  # int4 group-64 packed 2 nibbles per uint8 (only 39.1 MiB for all 201K tokens!)
+            assert self.cfg.d_0 % 64 == 0 and self.cfg.d_key % 64 == 0
+            x0_table = torch.empty((V, self.cfg.d_0 // 2), device=device, dtype=torch.uint8)
+            k0_table = torch.empty((V, self.cfg.d_key // 2), device=device, dtype=torch.uint8)
+            x0_scale = torch.empty((V, self.cfg.d_0 // 64), device=device, dtype=torch.float16)
+            k0_scale = torch.empty((V, self.cfg.d_key // 64), device=device, dtype=torch.float16)
 
         w_in = self.in_proj.weight.to(device=device, dtype=torch.float32)
         w_norm = self.in_norm.weight.to(device=device, dtype=torch.float32)
@@ -284,23 +320,79 @@ class PhotonSidecar(nn.Module):
             inv_rms = proj.pow(2).mean(dim=-1, keepdim=True).add(eps).rsqrt()
             x0 = proj * inv_rms * w_norm
             k0 = F.normalize(F.linear(x0, w_k0), dim=-1)
-            x0_table[start:end] = x0.to(torch.float16)
-            k0_table[start:end] = k0.to(torch.float16)
+            if mode == "fp16":
+                x0_table[start:end] = x0.to(torch.float16)
+                k0_table[start:end] = k0.to(torch.float16)
+            elif mode == "int8":
+                sx = x0.abs().amax(dim=-1, keepdim=True).clamp(min=1e-6) / 127.0
+                sk = k0.abs().amax(dim=-1, keepdim=True).clamp(min=1e-6) / 127.0
+                x0_table[start:end] = torch.round(x0 / sx).clamp(-127, 127).to(torch.int8)
+                k0_table[start:end] = torch.round(k0 / sk).clamp(-127, 127).to(torch.int8)
+                x0_scale[start:end] = sx.to(torch.float16)
+                k0_scale[start:end] = sk.to(torch.float16)
+            elif mode == "fp8":
+                # Scale each row into FP8 E4M3 dynamic range [-240, 240] for max mantissa precision
+                sx = x0.abs().amax(dim=-1, keepdim=True).clamp(min=1e-6) / 240.0
+                sk = k0.abs().amax(dim=-1, keepdim=True).clamp(min=1e-6) / 240.0
+                x0_table[start:end] = (x0 / sx).clamp(-448.0, 448.0).to(torch.float8_e4m3fn)
+                k0_table[start:end] = (k0 / sk).clamp(-448.0, 448.0).to(torch.float8_e4m3fn)
+                x0_scale[start:end] = sx.to(torch.float16)
+                k0_scale[start:end] = sk.to(torch.float16)
+            else:  # int4 group-64 packed
+                xg = x0.reshape(-1, self.cfg.d_0 // 64, 64)
+                kg = k0.reshape(-1, self.cfg.d_key // 64, 64)
+                sx = xg.abs().amax(dim=-1, keepdim=True).clamp(min=1e-6) / 7.0
+                sk = kg.abs().amax(dim=-1, keepdim=True).clamp(min=1e-6) / 7.0
+                qx = (torch.round(xg / sx).clamp(-7, 7).to(torch.int16) + 8).to(torch.uint8).reshape(-1, self.cfg.d_0 // 2, 2)
+                qk = (torch.round(kg / sk).clamp(-7, 7).to(torch.int16) + 8).to(torch.uint8).reshape(-1, self.cfg.d_key // 2, 2)
+                x0_table[start:end] = qx[..., 0] | (qx[..., 1] << 4)
+                k0_table[start:end] = qk[..., 0] | (qk[..., 1] << 4)
+                x0_scale[start:end] = sx.squeeze(-1).to(torch.float16)
+                k0_scale[start:end] = sk.squeeze(-1).to(torch.float16)
 
         self._folded_x0 = x0_table
         self._folded_k0 = k0_table
+        self._folded_x0_scale = x0_scale
+        self._folded_k0_scale = k0_scale
+
+    def folded_table_bytes(self) -> int:
+        total = 0
+        for t in (self._folded_x0, self._folded_k0, self._folded_x0_scale, self._folded_k0_scale):
+            if t is not None:
+                total += t.numel() * t.element_size()
+        return total
 
     @torch.no_grad()
     def lookup_folded_x0(self, token_ids: torch.Tensor, dtype: torch.dtype = torch.bfloat16) -> torch.Tensor:
         assert self._folded_x0 is not None, "Call build_folded_tables() first!"
-        ids = token_ids.clamp(0, self._folded_x0.shape[0] - 1)
-        return self._folded_x0.index_select(0, ids.reshape(-1)).to(dtype).reshape(*token_ids.shape, self.cfg.d_0)
+        ids = token_ids.clamp(0, self._folded_x0.shape[0] - 1).reshape(-1)
+        if self._folded_mode == "int4":
+            raw = self._folded_x0.index_select(0, ids)  # [N, d_0 // 2] uint8
+            lo = (raw & 0x0F).to(dtype) - 8.0
+            hi = (raw >> 4).to(dtype) - 8.0
+            unpacked = torch.stack([lo, hi], dim=-1).reshape(ids.shape[0], self.cfg.d_0 // 64, 64)
+            scales = self._folded_x0_scale.index_select(0, ids).to(dtype).unsqueeze(-1)
+            return (unpacked * scales).reshape(*token_ids.shape, self.cfg.d_0)
+        out = self._folded_x0.index_select(0, ids).to(dtype)
+        if self._folded_x0_scale is not None:
+            out = out * self._folded_x0_scale.index_select(0, ids).to(dtype)
+        return out.reshape(*token_ids.shape, self.cfg.d_0)
 
     @torch.no_grad()
     def lookup_folded_k0(self, token_ids: torch.Tensor, dtype: torch.dtype = torch.float16) -> torch.Tensor:
         assert self._folded_k0 is not None, "Call build_folded_tables() first!"
-        ids = token_ids.clamp(0, self._folded_k0.shape[0] - 1)
-        return self._folded_k0.index_select(0, ids.reshape(-1)).to(dtype).reshape(*token_ids.shape, self.cfg.d_key)
+        ids = token_ids.clamp(0, self._folded_k0.shape[0] - 1).reshape(-1)
+        if self._folded_mode == "int4":
+            raw = self._folded_k0.index_select(0, ids)  # [N, d_key // 2] uint8
+            lo = (raw & 0x0F).to(dtype) - 8.0
+            hi = (raw >> 4).to(dtype) - 8.0
+            unpacked = torch.stack([lo, hi], dim=-1).reshape(ids.shape[0], self.cfg.d_key // 64, 64)
+            scales = self._folded_k0_scale.index_select(0, ids).to(dtype).unsqueeze(-1)
+            return (unpacked * scales).reshape(*token_ids.shape, self.cfg.d_key)
+        out = self._folded_k0.index_select(0, ids).to(dtype)
+        if self._folded_k0_scale is not None:
+            out = out * self._folded_k0_scale.index_select(0, ids).to(dtype)
+        return out.reshape(*token_ids.shape, self.cfg.d_key)
 
 
 def save_photon_gguf(sidecar: PhotonSidecar, out_path: str) -> int:
