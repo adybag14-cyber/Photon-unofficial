@@ -108,10 +108,10 @@ class PhotonCursorTrie:
         self.edit_hotspots: List[int] = merged_h
         self.last_hotspot: int = self.edit_hotspots[-1] if self.edit_hotspots else -1
 
-        # Token spans belonging to source code / tool output (so Unique-5 never fires on user prose!)
+        # Token spans belonging to source code / tool output (so Unique-5 never fires on system/tool_declare prose!)
         self.source_spans: List[Tuple[int, int]] = (
             [(int(a), int(b)) for (a, b) in source_spans if int(b) > int(a) + 32]
-            if source_spans
+            if source_spans is not None
             else [(0, self.prompt_len)]
         )
 
@@ -127,6 +127,12 @@ class PhotonCursorTrie:
                 return True
         return False
 
+    def _in_source_start(self, pos: int) -> bool:
+        for a, b in self.source_spans:
+            if a <= pos <= min(b, a + 64):
+                return True
+        return False
+
     def _choose_draft_len(self, start_pos: int, max_allowed: int) -> Tuple[int, bool, bool]:
         """Return (draft_len, was_boundary_clipped, clipped_to_hotspot). Maximizes mega-batches with ZERO replays!"""
         import bisect
@@ -136,6 +142,11 @@ class PhotonCursorTrie:
         hard_avail = min(max_allowed, self.m_max, end_cap - start_pos)
         if hard_avail < 8:
             return 0, False, False
+
+        # Cold unproven match OUTSIDE a source-file start (e.g. accidental 12-tok hit in 14K system/tool_declare!):
+        # Clamp to <= 128 tokens (~40 ms, 0 replays!) so short tool calls NEVER waste 700ms on an M=2047 false probe!
+        if self.cursor < 0 and not self._in_source_start(start_pos):
+            return min(128, self.n_rs_seq, hard_avail), False, False
 
         # 1. Hard EOF boundary clipping (NEVER cross an EOF boundary or waste compute drafting past EOF!)
         dist_eof = hard_avail
@@ -578,7 +589,8 @@ class PhotonV5ZeroMatEngine:
                     eof_bounds.append(max(a + 16, b - 1))
 
         if not source_spans:
-            source_spans = [(0, n)]
+            # Never index system prompts / tool_declare XML as Unique-5 source spans!
+            return eof_bounds, hotspots, []
 
         # 3. Extract instruction-mentioned backtick literals & rare identifiers from user prompt text
         u_open = prompt_text.rfind("<|message_user|><|content_text|>")
@@ -1373,17 +1385,41 @@ class PhotonV5ZeroMatEngine:
 
         eff_temp = max(0.0, float(temp))
         eff_seed = int(seed) & 0xFFFFFFFF if seed is not None else int(time.time_ns() & 0x7FFFFFFF)
+        # Match llama-server safe defaults on temp > 0 when caller omits top_k/top_p/min_p (prevents tail-token drift!)
+        eff_top_k = int(top_k) if top_k is not None else (40 if eff_temp > 0.0 else 0)
+        eff_top_p = float(top_p) if top_p is not None else (0.95 if eff_temp > 0.0 else 1.0)
+        eff_min_p = float(min_p) if min_p is not None else (0.05 if eff_temp > 0.0 else 0.0)
         self.dll.pv5_set_sampling(
             self.handle,
             ctypes.c_float(eff_temp),
-            int(top_k or 0),
-            ctypes.c_float(float(top_p) if top_p is not None else 1.0),
-            ctypes.c_float(float(min_p) if min_p is not None else 0.0),
+            eff_top_k,
+            ctypes.c_float(eff_top_p),
+            ctypes.c_float(eff_min_p),
             ctypes.c_uint32(eff_seed),
         )
         stop_list = sorted(stop_set)
         s_arr = (ctypes.c_int32 * len(stop_list))(*stop_list)
         self.dll.pv5_set_stop_tokens(self.handle, s_arr, len(stop_list))
+
+        def _is_degenerate_loop(toks: List[int]) -> bool:
+            nt = len(toks)
+            if nt < 64:
+                return False
+            # Catch exact repeating 1..16-token cycles (e.g. "browsing browsing..." x24+ or 16+ short-phrase loops)
+            for p in range(1, 17):
+                reps = 24 if p == 1 else max(10, 48 // p)
+                span = p * reps
+                if nt < span:
+                    continue
+                pat = toks[nt - p :]
+                ok = True
+                for r in range(2, reps + 1):
+                    if toks[nt - r * p : nt - (r - 1) * p] != pat:
+                        ok = False
+                        break
+                if ok:
+                    return True
+            return False
 
         # Build Boundary-Trie + Lossless SpecPatch-v2 ONLY in deterministic Coding Gear (`temp <= 0.0`)!
         trie: Optional[PhotonCursorTrie] = None
@@ -1440,6 +1476,7 @@ class PhotonV5ZeroMatEngine:
 
         dspark_out_buf = (ctypes.c_int32 * 32)()
         dspark_dn_c = ctypes.c_int32(0)
+        last_loop_chk = 0
         # During creative temp > 0.0 thinking, n_draft=4 maximizes acceptance/compute ratio; temp=0 uses full n_draft=7!
         eff_dspark_n = min(4, self.dspark_n_draft) if eff_temp > 0.0 else self.dspark_n_draft
 
@@ -1455,6 +1492,12 @@ class PhotonV5ZeroMatEngine:
                 on_tokens([cur_tok])
             if len(generated) >= max_new_tokens:
                 break
+            if len(generated) >= 64 and (len(generated) >> 3) > last_loop_chk:
+                last_loop_chk = len(generated) >> 3
+                if _is_degenerate_loop(generated):
+                    print(f"[PHOTON-v5] LOOP-GUARD halted degenerate repetition at {len(generated)} tok", flush=True)
+                    stop_reason = "eos"
+                    break
 
             rem_out = max_new_tokens - len(generated)
             rem_ctx = self.n_ctx - n_past - 2

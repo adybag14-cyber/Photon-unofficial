@@ -565,6 +565,10 @@ PV5_API void pv5_kv_clear(void * handle) {
     auto * st = static_cast<PV5Context *>(handle);
     llama_memory_clear(llama_get_memory(st->ctx), true);
     st->kv_toks.clear();
+    // Always invalidate partial-state checkpoint on full KV clear (global attention layers are now gone!)
+    st->ckpt_buf.clear();
+    st->ckpt_flags = 0;
+    st->ckpt_toks.clear();
     if (st->dft_ctx) {
         llama_memory_clear(llama_get_memory(st->dft_ctx), true);
         std::fill(st->dft_ctx_pos.begin(), st->dft_ctx_pos.end(), (llama_pos)-1);
@@ -673,9 +677,14 @@ PV5_API int32_t pv5_prefill_cached(
             trimmed = true;
         }
         // Fallback to saved prompt-prefix partial-state checkpoint (SWA + Recurrent restore in host RAM, 0 VRAM!)
+        // INVARIANT: PARTIAL_ONLY only restores SWA+Recurrent, so global KV MUST STILL hold ckpt_toks[0..ckpt_n-1]!
         if (!trimmed && !st->ckpt_buf.empty() && st->ckpt_flags > 0 && !st->ckpt_toks.empty()) {
             int32_t ckpt_n = (int32_t)st->ckpt_toks.size();
-            if (ckpt_n < n_toks && std::memcmp(st->ckpt_toks.data(), toks, (size_t)ckpt_n * sizeof(int32_t)) == 0) {
+            if (ckpt_n > 0
+                && ckpt_n <= prev_n
+                && ckpt_n < n_toks
+                && std::memcmp(st->kv_toks.data(), st->ckpt_toks.data(), (size_t)ckpt_n * sizeof(int32_t)) == 0
+                && std::memcmp(st->ckpt_toks.data(), toks, (size_t)ckpt_n * sizeof(int32_t)) == 0) {
                 size_t got = llama_state_seq_set_data_ext(
                     st->ctx,
                     st->ckpt_buf.data(),
@@ -684,12 +693,15 @@ PV5_API int32_t pv5_prefill_cached(
                     (llama_state_seq_flags)st->ckpt_flags
                 );
                 if (got > 0 && llama_memory_seq_rm(llama_get_memory(st->ctx), 0, ckpt_n, -1)) {
-                    st->kv_toks = st->ckpt_toks;
+                    bool dft_ok = true;
                     if (st->dft_ctx) {
-                        llama_memory_seq_rm(llama_get_memory(st->dft_ctx), 0, ckpt_n, -1);
+                        dft_ok = llama_memory_seq_rm(llama_get_memory(st->dft_ctx), 0, ckpt_n, -1);
                     }
-                    common = ckpt_n;
-                    trimmed = true;
+                    if (dft_ok) {
+                        st->kv_toks = st->ckpt_toks;
+                        common = ckpt_n;
+                        trimmed = true;
+                    }
                 }
             }
         }
