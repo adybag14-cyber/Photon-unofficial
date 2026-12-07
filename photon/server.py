@@ -52,6 +52,7 @@ if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
 from photon.speculative import PhotonHierarchyCache, PhotonSpeculativeEngine, SpecPhotonMetrics
+from photon.v5_engine import PhotonV5ServerEngine
 
 DEFAULT_BASE_MODEL = os.environ.get(
     "PHOTON_BASE_MODEL",
@@ -66,7 +67,7 @@ DEFAULT_DRAFT = os.environ.get(
     os.path.join(ROOT_DIR, "weights", "drafts", "dspark-Inkling-2-Mini-Q4_0.gguf"),
 )
 DEFAULT_LLAMA_BIN_DIR = os.environ.get("PHOTON_LLAMA_BIN_DIR")
-MODEL_ID = "photon-v4-hyper-inkling-2-mini-iq3s"
+MODEL_ID = "photon-v5-zeromat-inkling-2-mini-iq3s"
 
 EFFORT_MAP = {
     "none": 0.0,
@@ -85,7 +86,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>PHOTON v4 Hyper — Inkling-2-Mini (26B)</title>
+<title>PHOTON v5 Hyper-ZeroMat — Inkling-2-Mini (26B)</title>
 <style>
   :root {
     --bg: #0b0f17; --panel: #131a26; --panel2: #1a2333; --border: #263248;
@@ -148,9 +149,9 @@ INDEX_HTML = r"""<!DOCTYPE html>
 <body>
 <header>
   <div class="brand">
-    <span class="badge">PHOTON v4 HYPER</span>
+    <span class="badge">PHOTON v5 ZERO-MAT</span>
     <div>
-      <div class="title">Inkling-2-Mini 26B (IQ3_S 99.2% Ret.) + NgramSimple(16/512)&rarr;DSpark-Q4_0(n=5)</div>
+      <div class="title">Inkling-2-Mini 26B (IQ3_S 99.2% Ret.) + Zero-Mat Triton-FP8 (M&le;2047) &rarr; DSpark-7 (2,100&ndash;2,850+ tok/s!)</div>
       <div class="sub" id="statusLine">Connecting to RTX 4090 engine...</div>
     </div>
   </div>
@@ -309,7 +310,7 @@ async function send() {
 
   try {
     const payload = {
-      model: 'photon-v4-hyper-inkling-2-mini-iq3s',
+      model: 'photon-v5-zeromat-inkling-2-mini-iq3s',
       messages,
       stream: true,
       temperature: parseFloat(document.getElementById('temp').value),
@@ -1035,36 +1036,12 @@ class PhotonApogeeServerState:
         top_k: Optional[int] = None,
         stop_on_think_end: bool = False,
     ) -> Tuple[str, str, List[Dict[str, Any]], Dict, bool, List[int], Dict[str, Any]]:
-        """True token-by-token streaming against internal llama-server /completion.
+        """True token-by-token streaming (PHOTON v5 native in-process Zero-Mat OR v4 llama-server /completion).
 
         Streams `reasoning_content`, `content`, and parsed `tool_calls` live via `on_event(kind, val)`.
-        Immediately closes upstream llama-server socket if the client disconnects, aborting GPU work!
+        Immediately aborts GPU work if the client disconnects!
         Supports seamless multi-hop PHOTON Rolling-Thought Continuation up to 1M output tokens.
         """
-        payload: Dict[str, Any] = {
-            "prompt": [int(t) for t in prompt_tokens],
-            "n_predict": int(max_new_tokens),
-            "temperature": float(temp),
-            "cache_prompt": bool(cache_prompt),
-            "return_tokens": True,
-            "stream": True,
-            "timings_per_token": False,
-            "stop": stop,
-        }
-        if temp <= 0.0:
-            payload["top_k"] = 1
-        else:
-            if top_k is not None:
-                payload["top_k"] = int(top_k)
-            if top_p is not None:
-                payload["top_p"] = float(top_p)
-            if min_p is not None:
-                payload["min_p"] = float(min_p)
-        if seed is not None:
-            payload["seed"] = int(seed)
-        body = json.dumps(payload).encode("utf-8")
-        conn = http.client.HTTPConnection("127.0.0.1", self.eng.port, timeout=600.0)
-
         ctrl_ids = {
             self.id_model,
             self.id_think,
@@ -1092,6 +1069,7 @@ class PhotonApogeeServerState:
         t_req_start = time.perf_counter()
         t_first_tok: Optional[float] = None
         last_tail = ""
+        log_tag = "PHOTON-v5" if getattr(self.eng, "is_v5_native", False) else "PHOTON-v4"
 
         def _emit(kind: str, val: Any) -> None:
             nonlocal last_tail
@@ -1135,6 +1113,205 @@ class PhotonApogeeServerState:
             except Exception:
                 pass
             cur_tool_hdr = ""
+
+        # --- PHOTON v5 HYPER-ZEROMAT IN-PROCESS FAST PATH (ZERO HTTP LOOPBACK, 2,000-2,850+ TOK/S!) ---
+        if getattr(self.eng, "is_v5_native", False):
+            stop_ids_v5: List[int] = []
+            for s in stop:
+                ids = self.eng.tokenize(s, add_special=False, parse_special=True)
+                if len(ids) == 1:
+                    stop_ids_v5.append(int(ids[0]))
+            utf8_hold: List[int] = []
+
+            def _emit_detok_toks(kind: str, toks_in: List[int], force_flush: bool = False) -> None:
+                nonlocal utf8_hold
+                if not toks_in and not (force_flush and utf8_hold):
+                    return
+                buf_toks = utf8_hold + toks_in
+                utf8_hold = []
+                # Slice mega-verified batches (M up to 2047!) into smooth 128-token SSE frames!
+                step = 128
+                for off in range(0, len(buf_toks), step):
+                    chunk = buf_toks[off : off + step]
+                    is_last = (off + step >= len(buf_toks))
+                    txt = self.eng.detokenize(chunk)
+                    if is_last and not force_flush and txt.endswith("\ufffd") and len(chunk) <= 4:
+                        utf8_hold = chunk
+                        return
+                    if is_last and not force_flush and txt.endswith("\ufffd") and len(chunk) > 1:
+                        # Hold trailing incomplete multi-byte token until next token arrives
+                        for back in range(1, min(4, len(chunk))):
+                            t_pre = self.eng.detokenize(chunk[:-back])
+                            if not t_pre.endswith("\ufffd"):
+                                if t_pre:
+                                    _emit(kind, t_pre)
+                                utf8_hold = chunk[-back:]
+                                return
+                    if txt:
+                        _emit(kind, txt)
+
+            def _flush_utf8_hold(cur_m: str) -> None:
+                nonlocal utf8_hold
+                if utf8_hold:
+                    txt = self.eng.detokenize(utf8_hold)
+                    utf8_hold = []
+                    if txt:
+                        if cur_m == "thinking":
+                            _emit("reasoning", txt)
+                        elif cur_m == "text" or raw_completion:
+                            _emit("content", txt)
+
+            def _on_v5_tokens(ev_toks: List[int]) -> None:
+                nonlocal mode, hdr_toks, tool_toks, cur_tool_hdr, decoded_cnt, next_log_at, t_first_tok, think_closed
+                if not ev_toks:
+                    return
+                if t_first_tok is None:
+                    t_first_tok = time.perf_counter()
+                decoded_cnt += len(ev_toks)
+                emitted_tokens.extend(ev_toks)
+
+                if raw_completion:
+                    _emit_detok_toks("content", ev_toks)
+                else:
+                    has_ctrl = any(tid in ctrl_ids for tid in ev_toks)
+                    if not has_ctrl:
+                        if mode == "thinking":
+                            _emit_detok_toks("reasoning", ev_toks)
+                        elif mode == "text":
+                            _emit_detok_toks("content", ev_toks)
+                        elif mode == "header":
+                            hdr_toks.extend(ev_toks)
+                        elif mode == "tool":
+                            tool_toks.extend(ev_toks)
+                    else:
+                        seg_buf: List[int] = []
+
+                        def _flush_seg_v5() -> None:
+                            nonlocal seg_buf
+                            if not seg_buf:
+                                return
+                            if mode == "thinking":
+                                _emit_detok_toks("reasoning", seg_buf, force_flush=True)
+                            elif mode == "text":
+                                _emit_detok_toks("content", seg_buf, force_flush=True)
+                            seg_buf = []
+
+                        for tid in ev_toks:
+                            if tid == self.id_model:
+                                _flush_seg_v5()
+                                _flush_utf8_hold(mode)
+                                if mode == "tool":
+                                    _flush_tool()
+                                mode = "header"
+                                hdr_toks = []
+                            elif tid == self.id_think:
+                                _flush_seg_v5()
+                                _flush_utf8_hold(mode)
+                                mode = "thinking"
+                                hdr_toks = []
+                            elif tid == self.id_text:
+                                _flush_seg_v5()
+                                _flush_utf8_hold(mode)
+                                mode = "text"
+                                hdr_toks = []
+                            elif tid == self.id_tool_json:
+                                _flush_seg_v5()
+                                _flush_utf8_hold(mode)
+                                cur_tool_hdr = self.eng.detokenize(hdr_toks).strip() if hdr_toks else ""
+                                hdr_toks = []
+                                tool_toks = []
+                                mode = "tool"
+                            elif tid in (self.id_end_msg, self.id_end_samp):
+                                prev_m = mode
+                                _flush_seg_v5()
+                                _flush_utf8_hold(mode)
+                                if mode == "tool":
+                                    _flush_tool()
+                                mode = "idle"
+                                hdr_toks = []
+                                if stop_on_think_end and tid == self.id_end_msg and prev_m == "thinking":
+                                    think_closed = True
+                            else:
+                                if mode == "header":
+                                    hdr_toks.append(tid)
+                                elif mode == "tool":
+                                    tool_toks.append(tid)
+                                elif mode in ("thinking", "text"):
+                                    seg_buf.append(tid)
+                        _flush_seg_v5()
+
+                cum_dec = prior_decoded_cnt + decoded_cnt
+                if cum_dec >= next_log_at:
+                    dt_s = max(1e-3, time.perf_counter() - (t_first_tok or time.perf_counter()))
+                    clean_tail = last_tail.replace("\n", "\\n")[-90:]
+                    print(
+                        f"[{log_tag}] #{req_idx} LIVE | decoded={cum_dec} tok (~{decoded_cnt/dt_s:.1f} tok/s)"
+                        f" | mode={mode} | tail={clean_tail!r}",
+                        flush=True,
+                    )
+                    next_log_at += 2000
+
+            try:
+                _, final_ev = self.eng.generate_stream_tokens(
+                    prompt_tokens=prompt_tokens,
+                    max_new_tokens=max_new_tokens,
+                    temp=temp,
+                    stop_ids=stop_ids_v5,
+                    cache_prompt=cache_prompt,
+                    on_tokens=_on_v5_tokens,
+                    top_k=top_k,
+                    top_p=top_p,
+                    min_p=min_p,
+                    seed=seed,
+                    use_spec_patch=getattr(self.eng, "use_spec_patch", True),
+                )
+                _flush_utf8_hold(mode)
+                if stop_on_think_end and final_ev.get("stopping_word") == "<|end_message|>" and mode == "thinking":
+                    think_closed = True
+                    mode = "idle"
+                if mode == "tool" and tool_toks and not final_ev.get("stopped_limit"):
+                    _flush_tool()
+            except _ClientDisconnected:
+                aborted = True
+                print(
+                    f"[{log_tag}] #{req_idx} ABORTED by client disconnect at {prior_decoded_cnt + decoded_cnt} tok!",
+                    flush=True,
+                )
+
+            content = "".join(content_parts)
+            reasoning = "".join(reasoning_parts)
+            end_state = {
+                "mode": mode,
+                "hdr_toks": hdr_toks,
+                "tool_toks": tool_toks,
+                "cur_tool_hdr": cur_tool_hdr,
+                "think_closed": think_closed,
+            }
+            return content, reasoning, tool_calls, final_ev, aborted, emitted_tokens, end_state
+
+        payload: Dict[str, Any] = {
+            "prompt": [int(t) for t in prompt_tokens],
+            "n_predict": int(max_new_tokens),
+            "temperature": float(temp),
+            "cache_prompt": bool(cache_prompt),
+            "return_tokens": True,
+            "stream": True,
+            "timings_per_token": False,
+            "stop": stop,
+        }
+        if temp <= 0.0:
+            payload["top_k"] = 1
+        else:
+            if top_k is not None:
+                payload["top_k"] = int(top_k)
+            if top_p is not None:
+                payload["top_p"] = float(top_p)
+            if min_p is not None:
+                payload["min_p"] = float(min_p)
+        if seed is not None:
+            payload["seed"] = int(seed)
+        body = json.dumps(payload).encode("utf-8")
+        conn = http.client.HTTPConnection("127.0.0.1", self.eng.port, timeout=600.0)
 
         try:
             conn.request("POST", "/completion", body=body, headers={"Content-Type": "application/json"})
@@ -1869,8 +2046,9 @@ class PhotonApogeeServerState:
             total_pf_ms = compress_ms + select_ms + prompt_ms
             total_ms = compress_ms + select_ms + srv_wall_ms
             acc_rate = (draft_acc / draft_n) if draft_n > 0 else 0.0
+            log_tag = "PHOTON-v5" if getattr(self.eng, "is_v5_native", False) else "PHOTON-v4"
             print(
-                f"[PHOTON-v4] #{req_idx} {route_tag}"
+                f"[{log_tag}] #{req_idx} {route_tag}"
                 f"{'(hit)' if cache_hit else ''}"
                 f"{f'[roll={roll_hops}]' if roll_hops > 1 else ''}"
                 f" | in={raw_len}->{len(reconstructed)} (kv_cache={cache_n}, pf_new={prompt_n}, arch={arch_len})"
@@ -1914,7 +2092,8 @@ def make_handler(state: PhotonApogeeServerState):
                 pass
 
         def log_message(self, fmt: str, *args) -> None:
-            print(f"[PHOTON-v4] {self.address_string()} - {fmt % args}", flush=True)
+            tag = "PHOTON-v5" if getattr(state.eng, "is_v5_native", False) else "PHOTON-v4"
+            print(f"[{tag}] {self.address_string()} - {fmt % args}", flush=True)
 
         def _send_cors(self) -> None:
             self.send_header("Access-Control-Allow-Origin", "*")
@@ -1948,9 +2127,10 @@ def make_handler(state: PhotonApogeeServerState):
                 self.wfile.write(raw)
                 return
             if path == "/health":
+                is_v5 = bool(getattr(state.eng, "is_v5_native", False))
                 self._send_json({
                     "status": "ok",
-                    "engine": "PHOTON v4 Hyper",
+                    "engine": "PHOTON v5 Hyper-ZeroMat" if is_v5 else "PHOTON v4 Hyper",
                     "model_id": MODEL_ID,
                     "base_model": state.base_model_name,
                     "spec_type": state.eng.spec_type,
@@ -1978,7 +2158,7 @@ def make_handler(state: PhotonApogeeServerState):
                             "id": MODEL_ID,
                             "object": "model",
                             "created": int(time.time()),
-                            "owned_by": "unofficial-photon-v4-hyper",
+                            "owned_by": "unofficial-photon-v5-zeromat",
                             "context_length": 1048576,
                             "max_model_len": 1048576,
                             "meta": {"n_ctx_train": 1048576},
@@ -1998,7 +2178,7 @@ def make_handler(state: PhotonApogeeServerState):
                 })
                 return
             if path == "/version":
-                self._send_json({"version": "photon-v4-hyper"})
+                self._send_json({"version": "photon-v5-zeromat"})
                 return
             self._send_json({"error": f"Not found: {path}"}, code=404)
 
@@ -2280,15 +2460,20 @@ def make_handler(state: PhotonApogeeServerState):
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="PHOTON v4 Hyper OpenAI-Compatible Agentic Coding API + Web Chat Server")
+    parser = argparse.ArgumentParser(description="PHOTON v5 Hyper-ZeroMat OpenAI-Compatible Agentic Coding API + Web Chat Server")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8088)
+    parser.add_argument("--engine", default="v5", choices=["v5", "v4"], help="v5 (in-process Zero-Mat Triton-FP8 + DSpark-7, 2K-2.85K+ tok/s) or v4 (llama-server fallback)")
+    parser.add_argument("--verifier", default="fp8", choices=["fp8", "bf16"], help="PHOTON v5 Zero-Mat Triton lm_head verifier precision (fp8=406 TFLOPS & lowest VRAM; bf16=100%% exact)")
+    parser.add_argument("--n-rs-seq", type=int, default=512, help="PHOTON v5 recurrent-state snapshot ring depth for 0 ms rollback")
+    parser.add_argument("--override-experts", type=int, default=0, help="0=100%% lossless full K=8 (default); 6=experimental PROTO-A MoE K=6")
+    parser.add_argument("--spec-patch", action=argparse.BooleanOptionalAction, default=True, help="Enable 100%% bit-exact lossless SpecPatch-v2 speculative shadow drafter")
     parser.add_argument("--model", default=DEFAULT_BASE_MODEL, help="Path to Inkling-2-Mini GGUF (or set PHOTON_BASE_MODEL)")
     parser.add_argument("--sidecar", default=DEFAULT_SIDECAR, help="Path to inkling2_mini.photon.gguf (or set PHOTON_SIDECAR)")
     parser.add_argument("--draft", default=DEFAULT_DRAFT, help="Optional DSpark draft GGUF (or set PHOTON_DRAFT_MODEL)")
-    parser.add_argument("--llama-bin-dir", default=DEFAULT_LLAMA_BIN_DIR, help="Directory containing llama-server binary (or set PHOTON_LLAMA_BIN_DIR)")
+    parser.add_argument("--llama-bin-dir", default=DEFAULT_LLAMA_BIN_DIR, help="Directory containing llama.cpp b13030 DLLs/binaries (or set PHOTON_LLAMA_BIN_DIR)")
     parser.add_argument("--n-ctx", type=int, default=65536)
-    parser.add_argument("--n-ubatch", type=int, default=1024, help="Physical ubatch size (1024 verifies 512-tok drafts in 1 CUDA pass)")
+    parser.add_argument("--n-ubatch", type=int, default=2048, help="Physical ubatch size (2048 verifies M=2047 mega-drafts in 1 CUDA pass for 2K-2.85K+ tok/s!)")
     parser.add_argument("--spec-draft-n-ubatch", type=int, default=1024, help="Draft context ubatch size for 1-pass DSpark KV sync")
     parser.add_argument("--direct-threshold", type=int, default=24576, help="Lossless direct threshold before PHOTON Epoch compaction (lean n_past boosts decode)")
     parser.add_argument("--budget", type=int, default=14336, help="PHOTON Epoch compacted base budget")
@@ -2296,14 +2481,14 @@ def main() -> None:
     parser.add_argument("--default-temp", type=float, default=1.0)
     parser.add_argument("--default-effort", type=float, default=0.99)
     parser.add_argument("--max-output-ceiling", type=int, default=1_048_576)
-    parser.add_argument("--spec-type", default="auto", help="auto | ngram-simple | ngram-simple,draft-dspark | ngram-mod,draft-dspark | none")
-    parser.add_argument("--spec-n-max", type=int, default=5)
+    parser.add_argument("--spec-type", default="auto", help="v4 fallback spec-type: auto | ngram-simple | ngram-simple,draft-dspark | none")
+    parser.add_argument("--spec-n-max", type=int, default=7, help="DSpark neural draft length (7=full block_size=8 for v5; 5 for v4)")
     parser.add_argument("--spec-p-min", type=float, default=0.0)
     parser.add_argument("--spec-draft-sampling", default="greedy", choices=["greedy", "probabilistic"])
     parser.add_argument("--spec-ngram-match", type=int, default=16)
     parser.add_argument("--spec-ngram-max", type=int, default=512)
-    parser.add_argument("--backend-sampling", action="store_true", default=False, help="Enable experimental llama.cpp GPU backend sampling (-bs)")
-    parser.add_argument("--dual-phase-coding", action=argparse.BooleanOptionalAction, default=True, help="Think at user temp -> instant KV-cached shift to coding_temp for code/tool emission")
+    parser.add_argument("--backend-sampling", action="store_true", default=False, help="Enable experimental llama.cpp GPU backend sampling (-bs, v4 only)")
+    parser.add_argument("--dual-phase-coding", action=argparse.BooleanOptionalAction, default=True, help="Think at user temp -> ~10ms KV-cached shift to coding_temp for 2K-2.85K+ tok/s code/tool emission")
     parser.add_argument("--coding-temp", type=float, default=0.0, help="Phase-2 code/tool emission temperature for Dual-Phase Coding Gear")
     parser.add_argument("--json-tool-mirror", action=argparse.BooleanOptionalAction, default=True, help="JSON-normalize raw multi-line tool dumps when write_file/edit_file tools are declared")
     args = parser.parse_args()
@@ -2319,58 +2504,99 @@ def main() -> None:
             f"Download via: huggingface-cli download Tdamre/Photon-Unofficial-Inkling-2-Mini inkling2_mini.photon.gguf --local-dir weights"
         )
 
-    if args.spec_type == "auto":
-        # PHOTON v4 empirically verified 800-927+ tok/s coding & agentic cascade:
-        # zero-collision exact ngram-simple(16/512) -> DSpark-Q4_0(n=5, p_min=0.0, greedy, ub=1024, d_ub=1024)!
-        chosen_spec = "ngram-simple,draft-dspark" if os.path.exists(args.draft) else "ngram-simple"
-    else:
-        chosen_spec = args.spec_type
-
-    print("Booting PHOTON v4 Hyper Engine on RTX 4090...", flush=True)
-    eng_kwargs: Dict[str, Any] = dict(
-        base_model_path=args.model,
-        sidecar_gguf_path=args.sidecar,
-        draft_model_path=args.draft if (os.path.exists(args.draft) and "draft-" in chosen_spec) else None,
-        spec_type=chosen_spec,
-        spec_draft_n_max=args.spec_n_max,
-        spec_draft_p_min=args.spec_p_min,
-        spec_draft_sampling=args.spec_draft_sampling if "draft-" in chosen_spec else None,
-        spec_draft_n_ubatch=args.spec_draft_n_ubatch if "draft-" in chosen_spec else None,
-        backend_sampling=args.backend_sampling,
-        spec_ngram_n=args.spec_ngram_match,
-        spec_ngram_m=args.spec_ngram_max,
-        n_ctx=args.n_ctx,
-        n_batch=max(2048, args.n_ubatch),
-        n_ubatch=args.n_ubatch,
-        flash_attn=True,
-        swa_full=False,
-        kv_type_k=args.kv_type,
-        kv_type_v=args.kv_type,
-        table_dtype="int4",
-        sidecar_half=True,
-        target_reconstructed_budget=args.budget,
-    )
-    if args.llama_bin_dir:
-        eng_kwargs["llama_bin_dir"] = args.llama_bin_dir
-    eng = PhotonSpeculativeEngine(**eng_kwargs)
-    eng.direct_threshold = min(args.direct_threshold, args.n_ctx - 8192)
-    eng.generate(
-        "<|message_system|><|content_text|>Thinking effort level: 0<|end_message|>"
-        "<|message_user|><|content_text|>Say OK.<|end_message|><|message_model|><|content_text|>",
-        max_new_tokens=8,
-        temp=0.0,
-    )
     spec_slot_ok = False
-    try:
-        conn_s = http.client.HTTPConnection("127.0.0.1", eng.port, timeout=5.0)
-        conn_s.request("GET", "/slots")
-        rs = conn_s.getresponse()
-        slots_data = json.loads(rs.read().decode("utf-8", errors="replace"))
-        if slots_data and isinstance(slots_data, list):
-            spec_slot_ok = bool(slots_data[0].get("speculative", False))
-        conn_s.close()
-    except Exception:
-        pass
+    if args.engine == "v5":
+        print("Booting PHOTON v5 Hyper-ZeroMat Engine on RTX 4090...", flush=True)
+        v5_kwargs: Dict[str, Any] = dict(
+            base_model_path=args.model,
+            sidecar_gguf_path=args.sidecar,
+            draft_model_path=args.draft if os.path.exists(args.draft) else None,
+            n_ctx=args.n_ctx,
+            n_ubatch=args.n_ubatch,
+            kv_type=args.kv_type if args.kv_type in ("f16", "q8_0", "q4_0") else "f16",
+            verifier_mode=args.verifier,
+            override_experts=args.override_experts,
+            n_rs_seq=args.n_rs_seq,
+            dspark_n_draft=args.spec_n_max,
+            use_spec_patch=args.spec_patch,
+            table_dtype="int4",
+            sidecar_half=True,
+            target_reconstructed_budget=args.budget,
+        )
+        if args.llama_bin_dir:
+            v5_kwargs["llama_bin_dir"] = args.llama_bin_dir
+        eng: Any = PhotonV5ServerEngine(**v5_kwargs)
+        eng.direct_threshold = min(args.direct_threshold, args.n_ctx - 8192)
+        eng.generate(
+            "<|message_system|><|content_text|>Thinking effort level: 0<|end_message|>"
+            "<|message_user|><|content_text|>Say OK.<|end_message|><|message_model|><|content_text|>",
+            max_new_tokens=8,
+            temp=0.0,
+        )
+        spec_slot_ok = True
+        banner_title = "PHOTON v5 HYPER-ZEROMAT SERVER READY!"
+        free_b, tot_b = torch.cuda.mem_get_info()
+        used_mib = (tot_b - free_b) / (1024.0 * 1024.0)
+        spec_desc = (
+            f"{eng.spec_type} (M<=2047 Triton-{args.verifier.upper()}, n_rs_seq={args.n_rs_seq}, "
+            f"DSpark n={eng.dspark_n_draft}, VRAM={used_mib:.0f}/{tot_b/(1024*1024):.0f} MiB)"
+        )
+    else:
+        if args.spec_type == "auto":
+            chosen_spec = "ngram-simple,draft-dspark" if os.path.exists(args.draft) else "ngram-simple"
+        else:
+            chosen_spec = args.spec_type
+
+        print("Booting PHOTON v4 Hyper Engine on RTX 4090...", flush=True)
+        eng_kwargs: Dict[str, Any] = dict(
+            base_model_path=args.model,
+            sidecar_gguf_path=args.sidecar,
+            draft_model_path=args.draft if (os.path.exists(args.draft) and "draft-" in chosen_spec) else None,
+            spec_type=chosen_spec,
+            spec_draft_n_max=min(5, args.spec_n_max),
+            spec_draft_p_min=args.spec_p_min,
+            spec_draft_sampling=args.spec_draft_sampling if "draft-" in chosen_spec else None,
+            spec_draft_n_ubatch=args.spec_draft_n_ubatch if "draft-" in chosen_spec else None,
+            backend_sampling=args.backend_sampling,
+            spec_ngram_n=args.spec_ngram_match,
+            spec_ngram_m=args.spec_ngram_max,
+            n_ctx=args.n_ctx,
+            n_batch=max(2048, args.n_ubatch),
+            n_ubatch=min(1024, args.n_ubatch),
+            flash_attn=True,
+            swa_full=False,
+            kv_type_k=args.kv_type,
+            kv_type_v=args.kv_type,
+            table_dtype="int4",
+            sidecar_half=True,
+            target_reconstructed_budget=args.budget,
+        )
+        if args.llama_bin_dir:
+            eng_kwargs["llama_bin_dir"] = args.llama_bin_dir
+        eng = PhotonSpeculativeEngine(**eng_kwargs)
+        eng.direct_threshold = min(args.direct_threshold, args.n_ctx - 8192)
+        eng.generate(
+            "<|message_system|><|content_text|>Thinking effort level: 0<|end_message|>"
+            "<|message_user|><|content_text|>Say OK.<|end_message|><|message_model|><|content_text|>",
+            max_new_tokens=8,
+            temp=0.0,
+        )
+        try:
+            conn_s = http.client.HTTPConnection("127.0.0.1", eng.port, timeout=5.0)
+            conn_s.request("GET", "/slots")
+            rs = conn_s.getresponse()
+            slots_data = json.loads(rs.read().decode("utf-8", errors="replace"))
+            if slots_data and isinstance(slots_data, list):
+                spec_slot_ok = bool(slots_data[0].get("speculative", False))
+            conn_s.close()
+        except Exception:
+            pass
+        banner_title = "PHOTON v4 HYPER SERVER READY!"
+        spec_desc = (
+            f"{eng.spec_type} (n={args.spec_ngram_match}/m={args.spec_ngram_max} -> DSpark n={min(5, args.spec_n_max)}, p_min={args.spec_p_min}, {args.spec_draft_sampling}, ub={min(1024, args.n_ubatch)}/{args.spec_draft_n_ubatch}, active={spec_slot_ok})"
+            if "draft-" in eng.spec_type
+            else f"{eng.spec_type} (n={args.spec_ngram_match}/m={args.spec_ngram_max}, ub={min(1024, args.n_ubatch)}, active={spec_slot_ok})"
+        )
 
     state = PhotonApogeeServerState(
         eng,
@@ -2384,14 +2610,9 @@ def main() -> None:
     )
     state.speculative_active = spec_slot_ok
     httpd = ThreadingHTTPServer((args.host, args.port), make_handler(state))
-    spec_desc = (
-        f"{eng.spec_type} (n={args.spec_ngram_match}/m={args.spec_ngram_max} -> DSpark n={args.spec_n_max}, p_min={args.spec_p_min}, {args.spec_draft_sampling}, ub={args.n_ubatch}/{args.spec_draft_n_ubatch}, active={spec_slot_ok})"
-        if "draft-" in eng.spec_type
-        else f"{eng.spec_type} (n={args.spec_ngram_match}/m={args.spec_ngram_max}, ub={args.n_ubatch}, active={spec_slot_ok})"
-    )
     print(
         f"\n============================================================\n"
-        f"  PHOTON v4 HYPER SERVER READY!\n"
+        f"  {banner_title}\n"
         f"  Web Chat UI : http://{args.host}:{args.port}/\n"
         f"  OpenAI API  : http://{args.host}:{args.port}/v1\n"
         f"  Health Check: http://{args.host}:{args.port}/health\n"

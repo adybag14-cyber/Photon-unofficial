@@ -25,18 +25,18 @@ tags:
   - sub-bit-kv
 ---
 
-# Unofficial PHOTON (v4 — Hyper Agent Edition) for 26B Inkling-2-Mini (`inkling2_mini.photon.gguf`)
+# Unofficial PHOTON (v5 — Hyper-ZeroMat Edition) for 26B Inkling-2-Mini (`inkling2_mini.photon.gguf`)
 
 An **`84.55 MiB` FP32 $L=2$ hierarchical compression sidecar** (`22,161,285` parameters; `C1=16, C2=8, B=128`) — compressible at runtime down to **`81.38 MiB` total GPU VRAM (`BF16w + INT4t` group-64)** — for **[thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini)** and zero-shot compatible across **[ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF](https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF)** (`IQ3_S`, `Q2_K_XL`, `IQ2_S`) with zero retraining!
 
-- **Full Codebase, 504 tok/s Cascades, 100M-Token Streaming, AST Snapping & v4 Triton TurboQuant:** [github.com/adybag14-cyber/Photon-unofficial](https://github.com/adybag14-cyber/Photon-unofficial)
+- **Full Codebase, 2,128–2,847 tok/s Zero-Mat Triton-FP8 Engine, 100M-Token Streaming, AST Snapping & v4 Triton TurboQuant:** [github.com/adybag14-cyber/Photon-unofficial](https://github.com/adybag14-cyber/Photon-unofficial)
 - **Research Paper (v3 Apogee Edition):** [`paper/PHOTON_Unofficial_Paper.md`](paper/PHOTON_Unofficial_Paper.md) | [`paper/PHOTON_Unofficial_Paper.tex`](paper/PHOTON_Unofficial_Paper.tex)
 
 ![Master RTX 4090 Pareto Frontier](figures/fig10_pareto_vram_speed_frontier.png)
 
 ---
 
-## v3 Apogee Highlights (Verified Live on One Consumer RTX 4090)
+## v5 Hyper-ZeroMat & v3 Apogee Highlights (Verified Live on One Consumer RTX 4090)
 
 | Milestone / Operating Point | Total GPU VRAM | Fixed CUDA KV | Prefill / Context | Verified Decode Throughput | Verified Score |
 |---|---:|---:|---|---:|---:|
@@ -46,6 +46,10 @@ An **`84.55 MiB` FP32 $L=2$ hierarchical compression sidecar** (`22,161,285` par
 | **`IQ2_S` Cascade + AST Snap (`m=128`, `< 9 GB`!)** | **8.90 GB** | 336.0 MiB (`F16`) | `761 ms @ 64K` | **`285.2` mean / `475.3 tok/s` peak** | **6/6** |
 | **`IQ3_S` Cascade + AST Snap (`m=128`, `INT4` Sidecar)** | **11.15 GB** | 336.0 MiB (`F16`) | `709 ms @ 64K` (`1.80 s` E2E!) | **`300.8` mean / `496.3` (`527.0`*) peak** | **6/6** |
 | **PHOTON v4 Hyper Live Coding & Hermes SSE (`64K` `F16`)** | **17.4 GiB** | 2,368 MiB (`64K`) | `981 ms` @ `105K` Epoch (`107K/s`) | **`927.0` peak (`907.5` `write_file`, `151–233` novel!)** | **6/6** |
+| **PHOTON v5 Zero-Mat `IQ3_S` Lossless (`NO-PATCH`, `L=3,K=8`)** | **17.43 GiB** | 560 MiB (`+RS512`) | `918 ms` @ 3.1K | **`2,128.4` peak / `1,420.7` mean (`174.0` novel!)** | **5/5** |
+| **PHOTON v5 Zero-Mat `IQ3_S` Lossless (`+SpecPatch-v2`)** | **17.55–17.97 GiB** | 560 MiB (`+RS512`) | `888 ms` @ 3.1K | **`2,785.0` FP8 / `2,847.1` BF16 peak (`2,377.3` mean!!)** | **5/5** |
+| **PHOTON v5 `PROTO-A MoE K=6` Zero-Mat FP8 (`+SpecPatch-v2`)** | **17.55 GiB** | 560 MiB (`+RS512`) | `845 ms` @ 3.1K | **`2,925.7` peak / `2,410.9` mean (`189.9` novel!)** | **5/5** |
+| **PHOTON v5 Hyper-ZeroMat Live OpenAI/Hermes SSE (`64K` `F16`)** | **21.24 GiB** | 2,528 MiB (`64K`) | **`802.7 ms` @ `105K` (`130.8K/s`!)** | **`2,819.0` Live SSE (`1,763.9` Dual-Phase, `189.6` novel!)** | **7/7** |
 | **`IQ3_S` Cascade (`Ngram-Mod m=128 -> DSpark-Q4_0`)** | **11.11 GB** | 320.0 MiB (`F16`) | `590 ms @ 64K` (`1.57 s` E2E!) | **`290.0` mean / `504.1 tok/s` peak!!** | **5/5** |
 | **Multi-User `np=4` (`4× 64K` Concurrent)** | **11.50 GB** | 646.0 MiB (`161.5/slot`) | 4 simultaneous 64K users | **`242.5 agg tok/s`** decode | **4/4** |
 | **Live `32M / 64M / 100,000,000` (100M!!) Tokens** | **12.4–13.9 GiB** (`nvidia-smi`!) | **85.5 MiB** (**`219,298×` cut!**) | **10.13 s Cold (`9.87M/s`) / `641 ms` Cached (`156.05M tok/s`!!)** | `0.000073 eff bpe` (`8,232×` full-state vs `17.88 TiB` FP16!) | **9/9** |
@@ -121,22 +125,23 @@ text_mr, m_mr = eng.generate_stratified_mapreduce(global_audit_prompt, n_strata=
 
 ---
 
-## Live OpenAI / Hermes Streaming Server (`photon/server.py` — PHOTON v4 Hyper)
+## Live OpenAI / Hermes Streaming Server (`photon/server.py` — PHOTON v5 Hyper-ZeroMat)
 
-This repo includes a drop-in **OpenAI-compatible live-streaming HTTP server + Web Chat UI** (`photon/server.py`) tuned for **800–927+ tok/s single-stream coding & agentic IDEs** (**Hermes**, **Cline**, **Cursor**, **OpenAI SDK**):
+This repo includes a drop-in in-process **OpenAI-compatible live-streaming HTTP server + Web Chat UI** (`photon/server.py`) powered by **PHOTON v5 Hyper-ZeroMat** (`2,128–2,847+ tok/s` lossless single-stream decode on a single RTX 4090!) for **Hermes**, **Cline**, **Cursor**, and **OpenAI SDK**:
 
 ```bash
+# Build native/bin/photon_v5_bridge.dll (Windows, once) then launch:
+native\build_v5_bridge.cmd
 python photon/server.py \
   --model /path/to/Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf \
   --sidecar weights/inkling2_mini.photon.gguf \
   --host 127.0.0.1 --port 8088
 ```
 
-- **Endpoints:** Web UI `http://127.0.0.1:8088/` · OpenAI/Hermes API `http://127.0.0.1:8088/v1` (Model ID `photon-v4-hyper-inkling-2-mini-iq3s`) · `/v1/models`, `/props`, `/health` (advertise `context_length: 1048576`).
-- **PHOTON v4 Zero-Collision `ngram-simple(16/512) -> DSpark(n=5, greedy)` (`-ub 1024 / d_ub 1024`):** Hits **`835.4–927.0 tok/s`** single-stream on 3K-token TypeScript edits (`82.9%` acc), **`907.5 tok/s` (`1,005.8 tok/s` live mid-stream!)** on `3,367`-token Hermes `write_file` tool calls, **`550.9 tok/s`** inside `105K`-token Epoch KV-hit sessions, and an honest **`150.8–233.0 tok/s`** (`2.0–3.0×` baseline) on pure novel from-scratch coding.
-- **JSON-Normalized Tool Mirror + Dual-Phase Coding Gear (Enabled by Default):** Automatically JSON-escapes raw multi-line `read_file` dumps when file-writing tools are declared (lifting Turn-1 `write_file` **5.8×** from `137.8 → 794.2–907.5 tok/s`), and lets the model think creatively at `temp=1.0` before detecting the exact `</thinking>` token ID to shift seamlessly into `temp=0.0` coding gear in the same SSE stream.
-- **Epoch Append-Only 3-Zone `PHOTON-AGENT` Memory + Multi-Anchor L2 Union + 4K Active-File Cap:** Lossless direct up to `24,576` tokens (`cache_prompt=True`); above `24,576` tokens (up to `100M`), freezes a `~14.3K`-token Epoch base (`981 ms` prefill on `104,985`-token sessions = `107K eff tok/s`, zero-amnesia recall, and unclipped `4,096`-tok active `read_file` edits!).
-- **True Chunked SSE + 1M Rolling-Thought Continuation:** Streams `reasoning_content`, `content`, and OpenAI `tool_calls` live across all effort levels, aborts upstream GPU slots in `< 10 ms` on disconnect, and rolls continuous outputs seamlessly up to **`1,048,576` (1M) tokens** (verified up to `96,000` tokens across 4 hops in `45.8 ms` total GPU compress at flat `15.16 GiB` VRAM).
+- **Endpoints:** Web UI `http://127.0.0.1:8088/` · OpenAI/Hermes API `http://127.0.0.1:8088/v1` (Model ID `photon-v5-zeromat-inkling-2-mini-iq3s`) · `/v1/models`, `/props`, `/health` (advertise `context_length: 1048576`).
+- **Zero-Materialization Triton-FP8 / BF16 Verifier (`M≤2047`) + Native Zero-Copy `DSpark-7`:** Eliminates the `157 ms/step` `[M, 200058]` logit bottleneck via zero-copy `cb_eval` D2D hidden capture into a `406.5 TFLOPS` fused Triton online-argmax kernel (`4.4–15.9 ms` total across an entire 3K-token file!). Achieves **`2,128.4 tok/s`** 100% lossless **NO-PATCH**, **`2,785–2,847 tok/s`** peak / **`2,314–2,377 tok/s`** 4-task mean lossless with `SpecPatch-v2` (**`2,925.7 tok/s`** in `PROTO-A MoE K=6`), **`2,819.0 tok/s`** live over chunked SSE (`2,988 tok/s` mid-stream!), and an honest **`175.8–189.6 tok/s`** (`2.5×` baseline) on pure novel from-scratch coding.
+- **Stop-Aware Dual-Phase Coding Gear (`52.8 ms` KV Resume!) + JSON Tool Mirror:** Streams creative `temp=1.0` thinking at **`142.6 tok/s`** (`DSpark-4`), stops strictly before `<|end_message|>`, resumes Phase-2 coding gear in **`52.8 ms`** (`2` appended tokens!) to emit live `write_file` JSON at **`1,763.9 tok/s`** (`2,703 tok/s` mid-stream; `1,155.6 tok/s` combined!).
+- **0-VRAM Host Partial-State KV Checkpoints + Epoch 3-Zone `PHOTON-AGENT` Memory + 1M Rolling Continuation:** Lossless direct up to `24,576` tokens (`n_ctx=65,536` F16 KV, `21.24 GiB` total VRAM); above `24,576` tokens (up to `100M`), freezes a `~14.3K` Epoch base delivering **`99.99%` KV cache hits (`802.7 ms` prefill on `104,985` tokens = `130.8K eff tok/s`!)**, zero-amnesia recall, **`746.3 tok/s`** `write_file`, and uninterrupted Rolling-Thought Continuation up to **`1,048,576` (1M) tokens**!
 
 ---
 
