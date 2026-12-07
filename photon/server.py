@@ -629,7 +629,9 @@ class PhotonApogeeServerState:
         )
 
     @classmethod
-    def _format_single_message(cls, msg: Dict, tc_id_map: Dict[str, str]) -> str:
+    def _format_single_message(
+        cls, msg: Dict, tc_id_map: Dict[str, str], include_reasoning: bool = False
+    ) -> str:
         role = str(msg.get("role", "user")).lower()
         content = cls._extract_text(msg.get("content"))
 
@@ -640,7 +642,7 @@ class PhotonApogeeServerState:
             aname = str(msg.get("name") or "")
             rtok = f"<|message_model|>{aname}"
             parts: List[str] = []
-            rc = msg.get("reasoning_content")
+            rc = msg.get("reasoning_content") if include_reasoning else None
             if rc:
                 parts.append(f"{rtok}<|content_thinking|>{rc}<|end_message|>")
             tool_calls = msg.get("tool_calls") or []
@@ -758,8 +760,9 @@ class PhotonApogeeServerState:
         eff_str = "0" if eff == 0.0 else f"{eff:g}"
         tc_id_map = self._build_tool_id_map(messages)
 
-        prefix_cap = max(1024, int(budget * 0.36))
-        tail_cap = max(1024, int(budget * 0.36))
+        prefix_cap = max(2048, int(budget * 0.62))
+        tail_cap = max(2048, int(budget * 0.38))
+        single_msg_cap = max(768, min(1536, tail_cap // 3))
         archive_chunks: List[str] = []
 
         # --- Zone 1: Pinned Prefix (tool_declare + system + effort) ---
@@ -775,75 +778,103 @@ class PhotonApogeeServerState:
         )
         base_prefix_toks = self.eng.tokenize(td_str + effort_str, add_special=True, parse_special=True)
         sys_toks = self.eng.tokenize(sys_text, add_special=False, parse_special=False) if sys_text else []
-        avail_sys = max(256, prefix_cap - len(base_prefix_toks) - 128)
+        avail_sys = max(512, prefix_cap - len(base_prefix_toks) - 256)
         if len(sys_toks) <= avail_sys:
             pinned_sys_str = f"<|message_system|><|content_text|>{sys_text}<|end_message|>" if sys_text else ""
         else:
-            # Keep the start of system prompt verbatim and archive the rest in PHOTON memory
             head_sys = self.eng.detokenize(sys_toks[:avail_sys])
             overflow_sys = self.eng.detokenize(sys_toks[avail_sys:])
             pinned_sys_str = f"<|message_system|><|content_text|>{head_sys}<|end_message|>"
             clean_overflow = re.sub(r"<\|[^|]+\|>", "", overflow_sys)
             archive_chunks.append(f"[SYSTEM RULES CONTINUATION]\n{clean_overflow}\n")
 
-        # Identify first user goal message (pinned in prefix if it falls outside the pinned tail)
-        first_user_idx: Optional[int] = None
-        for idx, m in enumerate(non_sys):
-            if str(m.get("role", "")).lower() == "user":
-                first_user_idx = idx
-                break
+        def _render_tail_msg(msg: Dict) -> Tuple[str, int, bool]:
+            """Render a message for the active working tail; cap giant single tool dumps so
+            one huge `ls`/`cat` output can NEVER evict prior user answers or assistant decisions!"""
+            rendered = self._format_single_message(msg, tc_id_map, include_reasoning=False)
+            rtoks = self.eng.tokenize(rendered, add_special=False, parse_special=True)
+            if len(rtoks) <= single_msg_cap:
+                return rendered, len(rtoks), False
+            raw_txt = self._extract_text(msg.get("content"))
+            content_toks = self.eng.tokenize(raw_txt, add_special=False, parse_special=False)
+            keep_head = min(512, single_msg_cap // 3)
+            keep_tail = max(256, single_msg_cap - keep_head - 128)
+            if len(content_toks) > (keep_head + keep_tail + 64):
+                clipped_txt = (
+                    self.eng.detokenize(content_toks[:keep_head])
+                    + "\n... [middle of large output indexed in PHOTON memory] ...\n"
+                    + self.eng.detokenize(content_toks[-keep_tail:])
+                )
+                clipped_msg = dict(msg)
+                clipped_msg["content"] = clipped_txt
+                clipped_rendered = self._format_single_message(clipped_msg, tc_id_map, include_reasoning=False)
+                ctoks = self.eng.tokenize(clipped_rendered, add_special=False, parse_special=True)
+                return clipped_rendered, len(ctoks), True
+            return rendered, len(rtoks), False
 
-        # --- Zone 3: Pinned Active Working Tail (walk backwards from newest turn!) ---
+        # --- Zone 3: Pinned Active Working Tail (walk backwards, capping giant single tool dumps!) ---
         gen_open = "<|message_model|><|content_thinking|>" if started_with_thinking else "<|message_model|><|content_text|>"
         tail_selected_rev: List[Tuple[int, str]] = []
         tail_tok_used = 0
         tail_start_idx = len(non_sys)
+        archived_tail_indices = set()
 
         for idx in range(len(non_sys) - 1, -1, -1):
             msg = non_sys[idx]
-            rendered = self._format_single_message(msg, tc_id_map)
-            rtoks = self.eng.tokenize(rendered, add_special=False, parse_special=True)
-            if tail_tok_used + len(rtoks) <= tail_cap:
+            rendered, rlen, was_clipped = _render_tail_msg(msg)
+            if tail_tok_used + rlen <= tail_cap or not tail_selected_rev:
                 tail_selected_rev.append((idx, rendered))
-                tail_tok_used += len(rtoks)
+                tail_tok_used += rlen
                 tail_start_idx = idx
-            else:
-                # Always preserve at least the latest turn (even if a single huge `cat` stdout > tail_cap!)
-                if not tail_selected_rev:
-                    role = str(msg.get("role", "user")).lower()
-                    raw_txt = self._extract_text(msg.get("content"))
-                    content_toks = self.eng.tokenize(raw_txt, add_special=False, parse_special=False)
-                    keep_head = min(512, tail_cap // 4)
-                    keep_tail = max(256, tail_cap - keep_head - 128)
-                    clipped_txt = (
-                        self.eng.detokenize(content_toks[:keep_head])
-                        + "\n... [middle of huge output indexed in PHOTON memory] ...\n"
-                        + self.eng.detokenize(content_toks[-keep_tail:])
-                    )
-                    clipped_msg = dict(msg)
-                    clipped_msg["content"] = clipped_txt
-                    tail_selected_rev.append((idx, self._format_single_message(clipped_msg, tc_id_map)))
-                    tail_start_idx = idx
-                    # Put the full huge output into PHOTON archive so every line is retrievable!
+                if was_clipped:
                     archive_chunks.append(self._format_plain_archive_message(msg, tc_id_map))
+                    archived_tail_indices.add(idx)
+            else:
+                break
+
+        # Zero-orphan invariant: NEVER start the working tail on an orphaned role="tool" message
+        # without its preceding assistant(tool_calls) message!
+        while tail_start_idx > 0 and str(non_sys[tail_start_idx].get("role", "")).lower() == "tool":
+            prev_idx = tail_start_idx - 1
+            prev_msg = non_sys[prev_idx]
+            prev_rendered, prev_len, prev_clipped = _render_tail_msg(prev_msg)
+            tail_selected_rev.append((prev_idx, prev_rendered))
+            tail_tok_used += prev_len
+            tail_start_idx = prev_idx
+            if prev_clipped:
+                archive_chunks.append(self._format_plain_archive_message(prev_msg, tc_id_map))
+                archived_tail_indices.add(prev_idx)
+            if str(prev_msg.get("role", "")).lower() in ("assistant", "model"):
                 break
 
         tail_selected = list(reversed(tail_selected_rev))
         tail_indices = {i for i, _ in tail_selected}
 
-        # Pin first user goal in prefix if it slid out of the working tail (so agent never loses top-level task!)
-        pinned_goal_str = ""
-        if first_user_idx is not None and first_user_idx not in tail_indices:
-            goal_txt = self._extract_text(non_sys[first_user_idx].get("content"))
-            goal_toks = self.eng.tokenize(goal_txt, add_special=False, parse_special=False)
-            if len(goal_toks) > 768:
-                goal_txt = self.eng.detokenize(goal_toks[:768]) + "\n... [see PHOTON memory for full prompt]"
-                archive_chunks.append(self._format_plain_archive_message(non_sys[first_user_idx], tc_id_map))
-            pinned_goal_str = f"<|message_user|><|content_text|>{goal_txt}<|end_message|>"
+        # Pin ALL earlier user messages (and compact clarifying Q&A decisions) up to 1,024 tokens
+        # so the agent NEVER forgets user goals or answers even after massive tool outputs!
+        pinned_user_parts: List[str] = []
+        pinned_user_toks = 0
+        pinned_user_indices = set()
+        for idx in range(0, tail_start_idx):
+            m = non_sys[idx]
+            if str(m.get("role", "")).lower() == "user":
+                utxt = self._extract_text(m.get("content")).strip()
+                if not utxt:
+                    continue
+                utoks = self.eng.tokenize(utxt, add_special=False, parse_special=False)
+                if len(utoks) > 384:
+                    utxt = self.eng.detokenize(utoks[:384]) + " ... [full user message in PHOTON memory]"
+                    utoks = utoks[:384]
+                if pinned_user_toks + len(utoks) <= 1024:
+                    pinned_user_parts.append(f"<|message_user|><|content_text|>{utxt}<|end_message|>")
+                    pinned_user_toks += len(utoks)
+                    if len(self.eng.tokenize(self._extract_text(m.get("content")), add_special=False, parse_special=False)) <= 384:
+                        pinned_user_indices.add(idx)
+        pinned_goal_str = "".join(pinned_user_parts)
 
         # --- Zone 2: Older Middle Turns -> Clean PHOTON Episodic Archive ---
         for idx in range(0, tail_start_idx):
-            if idx == first_user_idx and pinned_goal_str:
+            if idx in pinned_user_indices:
                 continue
             plain = self._format_plain_archive_message(non_sys[idx], tc_id_map)
             if plain.strip():
@@ -1319,7 +1350,7 @@ class PhotonApogeeServerState:
             tokens = self.eng.tokenize(prompt_text, add_special=True, parse_special=True)
             raw_len = len(tokens)
             # Reconstructed PHOTON target budget (leaves massive room inside n_ctx for unlimited thinking!)
-            budget = min(self.eng.target_reconstructed_budget, max(2048, self.eng.n_ctx // 3))
+            budget = min(self.eng.target_reconstructed_budget, max(2048, int(self.eng.n_ctx * 0.45)))
 
             used_direct = False
             cache_hit = False
@@ -1928,9 +1959,9 @@ def main() -> None:
     parser.add_argument("--sidecar", default=DEFAULT_SIDECAR, help="Path to inkling2_mini.photon.gguf (or set PHOTON_SIDECAR)")
     parser.add_argument("--draft", default=DEFAULT_DRAFT, help="Optional DSpark draft GGUF (or set PHOTON_DRAFT_MODEL)")
     parser.add_argument("--llama-bin-dir", default=DEFAULT_LLAMA_BIN_DIR, help="Directory containing llama-server binary (or set PHOTON_LLAMA_BIN_DIR)")
-    parser.add_argument("--n-ctx", type=int, default=49152)
-    parser.add_argument("--direct-threshold", type=int, default=20480)
-    parser.add_argument("--budget", type=int, default=12288)
+    parser.add_argument("--n-ctx", type=int, default=65536)
+    parser.add_argument("--direct-threshold", type=int, default=36864)
+    parser.add_argument("--budget", type=int, default=22528)
     parser.add_argument("--kv-type", default="f16", choices=["f16", "q8_0", "q5_0", "q4_0"])
     parser.add_argument("--default-temp", type=float, default=1.0)
     parser.add_argument("--default-effort", type=float, default=0.99)
