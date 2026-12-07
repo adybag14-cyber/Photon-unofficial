@@ -100,15 +100,17 @@ class PhotonSpeculativeEngine:
         sidecar_gguf_path: str,
         draft_model_path: Optional[str] = None,
         spec_type: str = "draft-dspark",   # "draft-dspark" | "ngram-map-k4v" | "ngram-mod" | "none"
-        spec_draft_n_max: int = 4,
+        spec_draft_n_max: int = 5,
         spec_draft_p_min: float = 0.0,
         spec_draft_sampling: Optional[str] = None,
+        spec_draft_n_ubatch: Optional[int] = None,
+        backend_sampling: bool = False,
         spec_ngram_n: Optional[int] = None,
         spec_ngram_m: Optional[int] = None,
         spec_ngram_min_hits: int = 1,
         n_ctx: int = 2048,
         n_batch: int = 2048,
-        n_ubatch: int = 512,
+        n_ubatch: int = 1024,
         n_parallel: int = 1,
         kv_unified: bool = False,
         flash_attn: bool = True,
@@ -137,6 +139,9 @@ class PhotonSpeculativeEngine:
         self.macro_segment_tokens = macro_segment_tokens
         self.spec_type = spec_type
         self.draft_model_path = draft_model_path
+        self.n_ubatch = int(n_ubatch)
+        self.spec_draft_n_ubatch = int(spec_draft_n_ubatch) if spec_draft_n_ubatch else None
+        self.backend_sampling = bool(backend_sampling)
 
         # 1. Load & compact PHOTON sidecar + folded GPU tables (as low as ~116 MiB total VRAM!)
         self.sidecar: PhotonSidecar = load_photon_gguf(sidecar_gguf_path, device=device)
@@ -186,6 +191,8 @@ class PhotonSpeculativeEngine:
             cmd.append("--kv-unified")
         if swa_full:
             cmd.append("--swa-full")
+        if backend_sampling:
+            cmd.append("-bs")
 
         if spec_type != "none":
             spec_parts = [s.strip() for s in spec_type.split(",") if s.strip()]
@@ -199,6 +206,8 @@ class PhotonSpeculativeEngine:
                 ]
                 if spec_draft_sampling:
                     cmd += ["--spec-draft-sampling", str(spec_draft_sampling)]
+                if spec_draft_n_ubatch and int(spec_draft_n_ubatch) > 0:
+                    cmd += ["--spec-draft-n-ubatch", str(int(spec_draft_n_ubatch))]
                 if draft_kv_type_k:
                     cmd += ["-ctkd", draft_kv_type_k]
                 if draft_kv_type_v:
@@ -694,6 +703,13 @@ class PhotonSpeculativeEngine:
         with torch.amp.autocast("cuda", dtype=torch.bfloat16):
             q_x0_seq = self.sidecar.lookup_folded_x0(q_ids.unsqueeze(0), dtype=torch.bfloat16)
             _, q_glob_t = self.sidecar.encode_query(q_x0_seq)
+            # PHOTON v4 MFlashKV-inspired Multi-Anchor L2 Union: preserve both user-goal head & recent symbol/error tail!
+            q_anchors = [q_glob_t[0].float()]
+            if Lq >= 48:
+                seg_len = max(24, Lq // 2)
+                for s_lo in (0, max(0, (Lq - seg_len) // 2), max(0, Lq - seg_len)):
+                    _, qa_t = self.sidecar.encode_query(q_x0_seq[:, s_lo : s_lo + seg_len, :])
+                    q_anchors.append(qa_t[0].float())
             win = 4
             q_x0 = q_x0_seq[0]
             pad_left = q_x0[:1].expand(win - 1, -1)
@@ -701,13 +717,13 @@ class PhotonSpeculativeEngine:
             q_wins = q_padded.unfold(0, win, 1).transpose(1, 2).contiguous()
             q_tok_win, _ = self.sidecar.encode_query(q_wins)
             q_tok = q_tok_win[:, -1, :].float()
-        q_glob = q_glob_t[0].float()
+        q_anchor_mat = torch.stack(q_anchors, dim=0)  # [A, 128]
 
         q_counts = counts[q_ids]
         q_self_counts = torch.bincount(q_ids, minlength=self.vocab_size)[q_ids].float().clamp(min=1.0)
 
-        # Level-2 & Level-1 scores
-        s2_q = k2 @ q_glob          # [M2]
+        # Level-2 (Multi-Anchor Max Union) & Level-1 scores
+        s2_q = (k2 @ q_anchor_mat.T).max(dim=-1).values  # [M2]
         score_l1_full = q_tok @ k1.T  # [Lq, valid_m1]
 
         # Streaming Level-0 MaxSim in 65,536-token tiles so 1,000,000 tokens peaks at < 64 MiB!

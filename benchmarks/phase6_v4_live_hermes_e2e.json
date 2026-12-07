@@ -1,0 +1,76 @@
+{
+  "health": {
+    "status": "ok",
+    "engine": "PHOTON v4 Hyper",
+    "model_id": "photon-v4-hyper-inkling-2-mini-iq3s",
+    "base_model": "Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf",
+    "spec_type": "ngram-simple,draft-dspark",
+    "speculative_active": true,
+    "n_ctx": 65536,
+    "n_ubatch": 1024,
+    "spec_draft_n_ubatch": 1024,
+    "dual_phase_coding": true,
+    "coding_temp": 0.0,
+    "json_tool_mirror": true,
+    "cuda_kv_mib": 2368.0,
+    "sidecar_vram_mib": 81.38,
+    "default_temperature": 1.0,
+    "default_thinking_effort": 0.99,
+    "rolling_output_ceiling": 1048576,
+    "thinking_limit": "rolling PHOTON continuation up to 1,048,576 tokens",
+    "requests_served": 0
+  },
+  "tests": {
+    "ts_edit_sse": {
+      "decode_tps": 835.4,
+      "acc_pct": 82.9,
+      "out_tok": 3039,
+      "ttft_ms": 1256.2,
+      "wall_ms": 4939.9,
+      "sse_chunks": 3033,
+      "pass": true
+    },
+    "hermes_dual_phase_write_file": {
+      "combined_decode_tps": 317.3,
+      "dual_phase_active": true,
+      "phase1_think_tok": 784,
+      "phase1_think_tps": 89.5,
+      "phase2_resume_ms": 436.8,
+      "phase2_code_tok": 3321,
+      "phase2_code_tps": 794.2,
+      "acc_pct": 70.2,
+      "reasoning_chars": 3144,
+      "tool_calls_count": 1,
+      "finish_reason": "tool_calls",
+      "pass": true
+    },
+    "hermes_turn2_kv_cached_write_file": {
+      "decode_tps": 907.5,
+      "acc_pct": 79.9,
+      "prefill_ms": 2565.1,
+      "out_tok": 3367,
+      "tool_calls_count": 1,
+      "finish_reason": "tool_calls",
+      "pass": true
+    },
+    "long_45k_epoch_agent": {
+      "raw_input_tokens_recall": 103002,
+      "reconstructed_tokens_recall": 14328,
+      "zero_amnesia_recall_pass": true,
+      "epoch_hit_raw_tokens": 104985,
+      "epoch_hit_reconstructed": 16293,
+      "epoch_hit_cache": true,
+      "epoch_hit_prefill_ms": 981.5,
+      "epoch_hit_eff_prefill_tps": 106967.6,
+      "epoch_hit_write_file_tps": 550.9,
+      "epoch_hit_write_file_acc_pct": 73.2,
+      "epoch_hit_write_file_pass": true
+    },
+    "novel_from_scratch_honest_floor": {
+      "decode_tps": 150.8,
+      "acc_pct": 64.4,
+      "out_tok": 600,
+      "pass": true
+    }
+  }
+}

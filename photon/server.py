@@ -66,7 +66,7 @@ DEFAULT_DRAFT = os.environ.get(
     os.path.join(ROOT_DIR, "weights", "drafts", "dspark-Inkling-2-Mini-Q4_0.gguf"),
 )
 DEFAULT_LLAMA_BIN_DIR = os.environ.get("PHOTON_LLAMA_BIN_DIR")
-MODEL_ID = "photon-v3-apogee-inkling-2-mini-iq3s"
+MODEL_ID = "photon-v4-hyper-inkling-2-mini-iq3s"
 
 EFFORT_MAP = {
     "none": 0.0,
@@ -85,7 +85,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>PHOTON v3 Apogee — Inkling-2-Mini (26B)</title>
+<title>PHOTON v4 Hyper — Inkling-2-Mini (26B)</title>
 <style>
   :root {
     --bg: #0b0f17; --panel: #131a26; --panel2: #1a2333; --border: #263248;
@@ -148,9 +148,9 @@ INDEX_HTML = r"""<!DOCTYPE html>
 <body>
 <header>
   <div class="brand">
-    <span class="badge">PHOTON v3 APOGEE</span>
+    <span class="badge">PHOTON v4 HYPER</span>
     <div>
-      <div class="title">Inkling-2-Mini 26B (IQ3_S 99.2% Ret.) + Ngram(128)&rarr;DSpark-Q4_0</div>
+      <div class="title">Inkling-2-Mini 26B (IQ3_S 99.2% Ret.) + NgramSimple(16/512)&rarr;DSpark-Q4_0(n=5)</div>
       <div class="sub" id="statusLine">Connecting to RTX 4090 engine...</div>
     </div>
   </div>
@@ -309,7 +309,7 @@ async function send() {
 
   try {
     const payload = {
-      model: 'photon-v3-apogee-inkling-2-mini-iq3s',
+      model: 'photon-v4-hyper-inkling-2-mini-iq3s',
       messages,
       stream: true,
       temperature: parseFloat(document.getElementById('temp').value),
@@ -475,12 +475,18 @@ class PhotonApogeeServerState:
         default_temperature: float = 1.0,
         default_thinking_effort: float = 0.99,
         max_output_ceiling: int = 1_048_576,
+        dual_phase_coding: bool = True,
+        coding_temp: float = 0.0,
+        json_tool_mirror: bool = True,
     ) -> None:
         self.eng = eng
         self.base_model_name = base_model_name
         self.default_temperature = default_temperature
         self.default_thinking_effort = default_thinking_effort
         self.max_output_ceiling = int(max_output_ceiling)
+        self.dual_phase_coding = bool(dual_phase_coding)
+        self.coding_temp = max(0.0, float(coding_temp))
+        self.json_tool_mirror = bool(json_tool_mirror)
         self.lock = threading.Lock()
         self._cached_body_hash: Optional[str] = None
         self._cached_hierarchy: Optional[PhotonHierarchyCache] = None
@@ -494,6 +500,7 @@ class PhotonApogeeServerState:
         self._epoch_arch_len: int = 0
         self.speculative_active: bool = False
         self.requests_served: int = 0
+        self.last_dual_phase: Dict[str, Any] = {}
 
         def _tok1(s: str) -> int:
             ids = eng.tokenize(s, add_special=False, parse_special=True)
@@ -636,9 +643,49 @@ class PhotonApogeeServerState:
             + "<|end_message|>"
         )
 
+    @staticmethod
+    def _has_file_write_tool(tools: Optional[List[Dict]]) -> bool:
+        if not tools:
+            return False
+        write_hints = ("write", "edit", "patch", "replace", "save", "create_file", "apply_diff", "update_file")
+        for t in tools:
+            fn = t.get("function", t) if isinstance(t, dict) else {}
+            if isinstance(fn, dict):
+                name = str(fn.get("name") or "").lower()
+                if any(h in name for h in write_hints):
+                    return True
+        return False
+
+    @staticmethod
+    def _maybe_json_mirror_tool_content(content: str, enable_mirror: bool) -> str:
+        """PHOTON v4 JSON-Normalized Tool Mirror:
+        When file-writing tools are declared, deterministically JSON-escape raw multi-line tool file dumps
+        so `ngram-simple(16, 512)` matches JSON-escaped `\\n`/`\\"` tokens inside `write_file`/`edit_file` calls
+        at 720-900+ tok/s on Turn 1 while remaining 100% lossless and KV-cache prefix invariant!
+        """
+        if not enable_mirror or len(content) < 400 or content.count("\n") < 8:
+            return content
+        stripped = content.lstrip()
+        if stripped.startswith("{") or stripped.startswith("["):
+            return content
+        return json.dumps({"tool_output_format": "json_escaped", "content": content}, separators=(",", ":"))
+
+    @staticmethod
+    def _generation_opener(started_with_thinking: bool, tools: Optional[List[Dict]]) -> Tuple[str, str]:
+        """Return (native_opener_str, initial_parser_mode) cleanly for every effort/tools combination."""
+        if started_with_thinking:
+            return "<|message_model|><|content_thinking|>", "thinking"
+        if tools:
+            return "<|message_model|>", "header"
+        return "<|message_model|><|content_text|>", "text"
+
     @classmethod
     def _format_single_message(
-        cls, msg: Dict, tc_id_map: Dict[str, str], include_reasoning: bool = False
+        cls,
+        msg: Dict,
+        tc_id_map: Dict[str, str],
+        include_reasoning: bool = False,
+        json_mirror: bool = False,
     ) -> str:
         role = str(msg.get("role", "user")).lower()
         content = cls._extract_text(msg.get("content"))
@@ -685,7 +732,8 @@ class PhotonApogeeServerState:
             tname = str(msg.get("name") or "")
             if not tname and msg.get("tool_call_id"):
                 tname = tc_id_map.get(str(msg.get("tool_call_id")), "")
-            return f"<|message_tool|>{tname}<|content_text|>{content}<|end_message|>"
+            tcontent = cls._maybe_json_mirror_tool_content(content, json_mirror)
+            return f"<|message_tool|>{tname}<|content_text|>{tcontent}<|end_message|>"
 
         return f"<|message_user|><|content_text|>{content}<|end_message|>"
 
@@ -725,6 +773,7 @@ class PhotonApogeeServerState:
         eff = max(0.0, min(0.99, float(thinking_effort)))
         eff_str = "0" if eff == 0.0 else f"{eff:g}"
         tc_id_map = self._build_tool_id_map(messages)
+        json_mirror = self.json_tool_mirror and self._has_file_write_tool(tools)
         parts: List[str] = []
 
         td = self._format_tool_declare(tools)
@@ -737,23 +786,25 @@ class PhotonApogeeServerState:
             if not effort_emitted and role != "system":
                 parts.append(f"<|message_system|><|content_text|>Thinking effort level: {eff_str}<|end_message|>")
                 effort_emitted = True
-            rendered = self._format_single_message(msg, tc_id_map)
+            rendered = self._format_single_message(msg, tc_id_map, json_mirror=json_mirror)
             if rendered:
                 parts.append(rendered)
 
         if not effort_emitted:
             parts.append(f"<|message_system|><|content_text|>Thinking effort level: {eff_str}<|end_message|>")
 
-        if eff > 0.0:
-            parts.append("<|message_model|><|content_thinking|>")
-            return "".join(parts), True
-        else:
-            parts.append("<|message_model|><|content_text|>")
-            return "".join(parts), False
+        started_thinking = eff > 0.0
+        opener_str, _ = self._generation_opener(started_thinking, tools)
+        parts.append(opener_str)
+        return "".join(parts), started_thinking
 
     @classmethod
     def _compute_agent_fp(
-        cls, tools: Optional[List[Dict]], sys_msgs: List[Dict], prefix_non_sys: List[Dict]
+        cls,
+        tools: Optional[List[Dict]],
+        sys_msgs: List[Dict],
+        prefix_non_sys: List[Dict],
+        json_mirror: bool = False,
     ) -> str:
         """Stable SHA-256 fingerprint of (tools, system, prefix non-sys messages) for Epoch append verification."""
         h = hashlib.sha256()
@@ -764,14 +815,20 @@ class PhotonApogeeServerState:
         tc_map = cls._build_tool_id_map(prefix_non_sys)
         for m in prefix_non_sys:
             h.update(b"\x01M:")
-            h.update(cls._format_single_message(m, tc_map, include_reasoning=False).encode("utf-8"))
+            h.update(
+                cls._format_single_message(m, tc_map, include_reasoning=False, json_mirror=json_mirror).encode("utf-8")
+            )
         return h.hexdigest()
 
     def _render_capped_message(
-        self, msg: Dict, tc_id_map: Dict[str, str], single_msg_cap: int = 1536
+        self,
+        msg: Dict,
+        tc_id_map: Dict[str, str],
+        single_msg_cap: int = 1536,
+        json_mirror: bool = False,
     ) -> Tuple[str, int, bool]:
         """Render one message without old reasoning; cap huge single tool dumps cleanly."""
-        rendered = self._format_single_message(msg, tc_id_map, include_reasoning=False)
+        rendered = self._format_single_message(msg, tc_id_map, include_reasoning=False, json_mirror=json_mirror)
         rtoks = self.eng.tokenize(rendered, add_special=False, parse_special=True)
         if len(rtoks) <= single_msg_cap:
             return rendered, len(rtoks), False
@@ -787,7 +844,9 @@ class PhotonApogeeServerState:
             )
             clipped_msg = dict(msg)
             clipped_msg["content"] = clipped_txt
-            clipped_rendered = self._format_single_message(clipped_msg, tc_id_map, include_reasoning=False)
+            clipped_rendered = self._format_single_message(
+                clipped_msg, tc_id_map, include_reasoning=False, json_mirror=json_mirror
+            )
             ctoks = self.eng.tokenize(clipped_rendered, add_special=False, parse_special=True)
             return clipped_rendered, len(ctoks), True
         return rendered, len(rtoks), False
@@ -808,6 +867,7 @@ class PhotonApogeeServerState:
         eff = max(0.0, min(0.99, float(thinking_effort)))
         eff_str = "0" if eff == 0.0 else f"{eff:g}"
         tc_id_map = self._build_tool_id_map(messages)
+        json_mirror = self.json_tool_mirror and self._has_file_write_tool(tools)
 
         prefix_cap = max(2048, int(budget * 0.62))
         tail_cap = max(2048, int(budget * 0.38))
@@ -837,32 +897,15 @@ class PhotonApogeeServerState:
             clean_overflow = re.sub(r"<\|[^|]+\|>", "", overflow_sys)
             archive_chunks.append(f"[SYSTEM RULES CONTINUATION]\n{clean_overflow}\n")
 
-        def _render_tail_msg(msg: Dict) -> Tuple[str, int, bool]:
+        def _render_tail_msg(msg: Dict, cap_override: Optional[int] = None) -> Tuple[str, int, bool]:
             """Render a message for the active working tail; cap giant single tool dumps so
             one huge `ls`/`cat` output can NEVER evict prior user answers or assistant decisions!"""
-            rendered = self._format_single_message(msg, tc_id_map, include_reasoning=False)
-            rtoks = self.eng.tokenize(rendered, add_special=False, parse_special=True)
-            if len(rtoks) <= single_msg_cap:
-                return rendered, len(rtoks), False
-            raw_txt = self._extract_text(msg.get("content"))
-            content_toks = self.eng.tokenize(raw_txt, add_special=False, parse_special=False)
-            keep_head = min(512, single_msg_cap // 3)
-            keep_tail = max(256, single_msg_cap - keep_head - 128)
-            if len(content_toks) > (keep_head + keep_tail + 64):
-                clipped_txt = (
-                    self.eng.detokenize(content_toks[:keep_head])
-                    + "\n... [middle of large output indexed in PHOTON memory] ...\n"
-                    + self.eng.detokenize(content_toks[-keep_tail:])
-                )
-                clipped_msg = dict(msg)
-                clipped_msg["content"] = clipped_txt
-                clipped_rendered = self._format_single_message(clipped_msg, tc_id_map, include_reasoning=False)
-                ctoks = self.eng.tokenize(clipped_rendered, add_special=False, parse_special=True)
-                return clipped_rendered, len(ctoks), True
-            return rendered, len(rtoks), False
+            return self._render_capped_message(
+                msg, tc_id_map, single_msg_cap=(cap_override or single_msg_cap), json_mirror=json_mirror
+            )
 
         # --- Zone 3: Pinned Active Working Tail (walk backwards, capping giant single tool dumps!) ---
-        gen_open = "<|message_model|><|content_thinking|>" if started_with_thinking else "<|message_model|><|content_text|>"
+        gen_open, _ = self._generation_opener(started_with_thinking, tools)
         tail_selected_rev: List[Tuple[int, str]] = []
         tail_tok_used = 0
         tail_start_idx = len(non_sys)
@@ -870,7 +913,9 @@ class PhotonApogeeServerState:
 
         for idx in range(len(non_sys) - 1, -1, -1):
             msg = non_sys[idx]
-            rendered, rlen, was_clipped = _render_tail_msg(msg)
+            # Keep the active newest read_file/tool output unclipped up to 4,096 tok so file edits never clip!
+            is_newest_tool = (idx == len(non_sys) - 1) and str(msg.get("role", "")).lower() == "tool"
+            rendered, rlen, was_clipped = _render_tail_msg(msg, cap_override=(4096 if is_newest_tool else None))
             if tail_tok_used + rlen <= tail_cap or not tail_selected_rev:
                 tail_selected_rev.append((idx, rendered))
                 tail_tok_used += rlen
@@ -985,6 +1030,10 @@ class PhotonApogeeServerState:
         tool_index_offset: int = 0,
         seed: Optional[int] = None,
         prior_decoded_cnt: int = 0,
+        min_p: Optional[float] = None,
+        top_p: Optional[float] = None,
+        top_k: Optional[int] = None,
+        stop_on_think_end: bool = False,
     ) -> Tuple[str, str, List[Dict[str, Any]], Dict, bool, List[int], Dict[str, Any]]:
         """True token-by-token streaming against internal llama-server /completion.
 
@@ -1004,6 +1053,13 @@ class PhotonApogeeServerState:
         }
         if temp <= 0.0:
             payload["top_k"] = 1
+        else:
+            if top_k is not None:
+                payload["top_k"] = int(top_k)
+            if top_p is not None:
+                payload["top_p"] = float(top_p)
+            if min_p is not None:
+                payload["min_p"] = float(min_p)
         if seed is not None:
             payload["seed"] = int(seed)
         body = json.dumps(payload).encode("utf-8")
@@ -1030,8 +1086,10 @@ class PhotonApogeeServerState:
         emitted_tokens: List[int] = []
         final_ev: Dict[str, Any] = {}
         aborted = False
+        think_closed = False
         decoded_cnt = 0
         next_log_at = ((prior_decoded_cnt // 2000) + 1) * 2000
+        t_req_start = time.perf_counter()
         t_first_tok: Optional[float] = None
         last_tail = ""
 
@@ -1138,7 +1196,7 @@ class PhotonApogeeServerState:
                             elif mode == "text":
                                 _emit("content", txt)
 
-                        for tid in ev_toks:
+                        for tid_idx, tid in enumerate(ev_toks):
                             if tid == self.id_model:
                                 _flush_seg()
                                 if mode == "tool":
@@ -1160,11 +1218,19 @@ class PhotonApogeeServerState:
                                 tool_toks = []
                                 mode = "tool"
                             elif tid in (self.id_end_msg, self.id_end_samp):
+                                prev_mode = mode
                                 _flush_seg()
                                 if mode == "tool":
                                     _flush_tool()
                                 mode = "idle"
                                 hdr_toks = []
+                                if stop_on_think_end and tid == self.id_end_msg and prev_mode == "thinking":
+                                    trim_extra = len(ev_toks) - 1 - tid_idx
+                                    if trim_extra > 0:
+                                        emitted_tokens = emitted_tokens[:-trim_extra]
+                                        decoded_cnt -= trim_extra
+                                    think_closed = True
+                                    break
                             else:
                                 if mode == "header":
                                     hdr_toks.append(tid)
@@ -1173,6 +1239,24 @@ class PhotonApogeeServerState:
                                 elif mode in ("thinking", "text"):
                                     seg_buf.append(tid)
                         _flush_seg()
+                        if think_closed:
+                            t_now = time.perf_counter()
+                            t_ft = t_first_tok or t_now
+                            final_ev = {
+                                "stop": True,
+                                "stopped_word": True,
+                                "stopping_word": "<|end_message|>",
+                                "stop_type": "word",
+                                "timings": {
+                                    "prompt_ms": (t_ft - t_req_start) * 1000.0,
+                                    "prompt_n": len(prompt_tokens),
+                                    "predicted_ms": max(1.0, (t_now - t_ft) * 1000.0),
+                                    "predicted_n": decoded_cnt,
+                                    "draft_n": 0,
+                                    "draft_n_accepted": 0,
+                                },
+                            }
+                            break
                 elif ev_text:
                     if mode == "thinking":
                         _emit("reasoning", ev_text)
@@ -1184,7 +1268,7 @@ class PhotonApogeeServerState:
                     dt_s = max(1e-3, time.perf_counter() - (t_first_tok or time.perf_counter()))
                     clean_tail = last_tail.replace("\n", "\\n")[-90:]
                     print(
-                        f"[PHOTON-v3] #{req_idx} LIVE | decoded={cum_dec} tok (~{decoded_cnt/dt_s:.1f} tok/s)"
+                        f"[PHOTON-v4] #{req_idx} LIVE | decoded={cum_dec} tok (~{decoded_cnt/dt_s:.1f} tok/s)"
                         f" | mode={mode} | tail={clean_tail!r}",
                         flush=True,
                     )
@@ -1199,7 +1283,7 @@ class PhotonApogeeServerState:
                 _flush_tool()
         except _ClientDisconnected:
             aborted = True
-            print(f"[PHOTON-v3] #{req_idx} ABORTED by client disconnect at {prior_decoded_cnt + decoded_cnt} tok!", flush=True)
+            print(f"[PHOTON-v4] #{req_idx} ABORTED by client disconnect at {prior_decoded_cnt + decoded_cnt} tok!", flush=True)
         finally:
             conn.close()
 
@@ -1210,6 +1294,7 @@ class PhotonApogeeServerState:
             "hdr_toks": hdr_toks,
             "tool_toks": tool_toks,
             "cur_tool_hdr": cur_tool_hdr,
+            "think_closed": think_closed,
         }
         return content, reasoning, tool_calls, final_ev, aborted, emitted_tokens, end_state
 
@@ -1378,12 +1463,18 @@ class PhotonApogeeServerState:
         on_event: Optional[Any] = None,
         seed: Optional[int] = None,
         photon_roll_window: Optional[int] = None,
+        min_p: Optional[float] = None,
+        top_p: Optional[float] = None,
+        top_k: Optional[int] = None,
     ) -> Tuple[str, str, List[Dict[str, Any]], SpecPhotonMetrics]:
         with self.lock:
             self.requests_served += 1
+            self.last_dual_phase = {}
             req_idx = self.requests_served
             eff = max(0.0, min(0.99, float(thinking_effort)))
             mode = (photon_mode or "auto").lower().strip()
+            json_mirror = self.json_tool_mirror and self._has_file_write_tool(tools)
+            gen_open_str, init_parser_mode = self._generation_opener(started_with_thinking, tools)
 
             if mode == "mapreduce" and not raw_completion:
                 txt, m = self.eng.generate_stratified_mapreduce(
@@ -1427,7 +1518,6 @@ class PhotonApogeeServerState:
                 # Keep the compacted Epoch base bit-for-bit identical across consecutive tool turns and only
                 # append new turns until `len(epoch_base + delta) > direct_threshold`, giving 100% KV cache reuse!
                 eff_str = "0" if eff == 0.0 else f"{eff:g}"
-                gen_open_str = "<|message_model|><|content_thinking|>" if started_with_thinking else "<|message_model|><|content_text|>"
                 used_epoch_append = False
                 if (
                     messages
@@ -1441,12 +1531,18 @@ class PhotonApogeeServerState:
                     # on autonomous `tool`/`assistant` turns, stay strictly append-only for instant KV cache hits!
                     and (len(non_sys_all) == 0 or str(non_sys_all[-1].get("role", "")).lower() != "user")
                 ):
-                    cur_fp = self._compute_agent_fp(tools, sys_msgs_all, non_sys_all[: self._epoch_msg_count])
+                    cur_fp = self._compute_agent_fp(
+                        tools, sys_msgs_all, non_sys_all[: self._epoch_msg_count], json_mirror=json_mirror
+                    )
                     if cur_fp == self._epoch_session_fp:
                         tc_id_map = self._build_tool_id_map(messages)
                         delta_parts: List[str] = []
-                        for dm in non_sys_all[self._epoch_msg_count :]:
-                            d_ren, _, _ = self._render_capped_message(dm, tc_id_map, single_msg_cap=1536)
+                        for dm_i, dm in enumerate(non_sys_all[self._epoch_msg_count :]):
+                            is_last_dm = (self._epoch_msg_count + dm_i) == (len(non_sys_all) - 1)
+                            dm_cap = 4096 if (is_last_dm and str(dm.get("role", "")).lower() == "tool") else 1536
+                            d_ren, _, _ = self._render_capped_message(
+                                dm, tc_id_map, single_msg_cap=dm_cap, json_mirror=json_mirror
+                            )
                             if d_ren:
                                 delta_parts.append(d_ren)
                         delta_toks = self.eng.tokenize(
@@ -1530,10 +1626,14 @@ class PhotonApogeeServerState:
                         base_no_open = list(reconstructed)
                         if len(base_no_open) >= 2 and base_no_open[-1] in (self.id_think, self.id_text) and base_no_open[-2] == self.id_model:
                             base_no_open = base_no_open[:-2]
+                        elif len(base_no_open) >= 1 and base_no_open[-1] == self.id_model:
+                            base_no_open = base_no_open[:-1]
                         self._epoch_id += 1
                         self._epoch_base_tokens = base_no_open
                         self._epoch_msg_count = len(non_sys_all)
-                        self._epoch_session_fp = self._compute_agent_fp(tools, sys_msgs_all, non_sys_all)
+                        self._epoch_session_fp = self._compute_agent_fp(
+                            tools, sys_msgs_all, non_sys_all, json_mirror=json_mirror
+                        )
                         self._epoch_eff_str = eff_str
                         self._epoch_arch_len = arch_len
                         route_tag = f"PHOTON-EPOCH-{self._epoch_id}(new)"
@@ -1563,11 +1663,30 @@ class PhotonApogeeServerState:
             reasoning_acc: List[str] = []
             tool_calls_all: List[Dict[str, Any]] = []
             cur_state: Dict[str, Any] = {
-                "mode": "thinking" if (started_with_thinking and not raw_completion) else "text",
+                "mode": "text" if raw_completion else init_parser_mode,
                 "hdr_toks": [],
                 "tool_toks": [],
                 "cur_tool_hdr": "",
             }
+            # PHOTON v4 Dual-Phase Adaptive Coding Gear:
+            # Phase 1 (<|content_thinking|>) runs at user's creative temp; once thinking closes (<|end_message|>),
+            # Phase 2 (<|content_text|> / <|content_invoke_tool_json|>) resumes with ~58ms 99.9% KV cache hit
+            # at deterministic coding_temp (0.0) to unlock 720-927+ tok/s exact ngram-simple(16,512) code emission!
+            use_dual_phase = (
+                self.dual_phase_coding
+                and started_with_thinking
+                and not raw_completion
+                and float(temperature) > self.coding_temp + 1e-6
+            )
+            in_think_phase = use_dual_phase
+            dp_transitioned = False
+            dp_think_tok = 0
+            dp_think_ms = 0.0
+            dp_code_tok = 0
+            dp_code_ms = 0.0
+            dp_resume_pf_ms = 0.0
+            rolled_this_req = False
+
             prompt_ms = 0.0
             prompt_n = 0
             cache_n = 0
@@ -1585,14 +1704,24 @@ class PhotonApogeeServerState:
                     hop_cap = min(avail_out, int(photon_roll_window))
                 hop_max_new = min(hop_cap, max(1, total_budget - pred_n))
 
+                hop_temp = temperature if (in_think_phase or not use_dual_phase) else self.coding_temp
+                hop_stop = (
+                    ["<|end_message|>", "<|content_model_end_sampling|>", "<|end_of_text|>", "<eos>"]
+                    if in_think_phase
+                    else stop_toks
+                )
+                hop_min_p = min_p if hop_temp > 0.0 else None
+                hop_top_p = top_p if hop_temp > 0.0 else None
+                hop_top_k = top_k if hop_temp > 0.0 else None
+
                 c_part, r_part, tc_part, resp, aborted, emitted_toks, cur_state = self._stream_tokens_special(
                     cur_prompt,
                     max_new_tokens=hop_max_new,
-                    temp=temperature,
-                    stop=stop_toks,
+                    temp=hop_temp,
+                    stop=hop_stop,
                     started_with_thinking=started_with_thinking,
                     raw_completion=raw_completion,
-                    cache_prompt=(hop_i == 1),
+                    cache_prompt=(not rolled_this_req),
                     on_event=on_event,
                     req_idx=req_idx,
                     initial_mode=cur_state["mode"],
@@ -1602,6 +1731,10 @@ class PhotonApogeeServerState:
                     tool_index_offset=len(tool_calls_all),
                     seed=(seed + hop_i - 1) if seed is not None else None,
                     prior_decoded_cnt=len(all_gen_tokens),
+                    min_p=hop_min_p,
+                    top_p=hop_top_p,
+                    top_k=hop_top_k,
+                    stop_on_think_end=in_think_phase,
                 )
                 if c_part:
                     content_acc.append(c_part)
@@ -1612,18 +1745,29 @@ class PhotonApogeeServerState:
                 all_gen_tokens.extend(emitted_toks)
 
                 tim = resp.get("timings", {}) or {}
-                prompt_ms += float(tim.get("prompt_ms", 0.0))
+                hop_pf_ms = float(tim.get("prompt_ms", 0.0))
+                hop_pred_ms = float(tim.get("predicted_ms", 0.0))
+                hop_pred_n = int(tim.get("predicted_n", len(emitted_toks)))
+                prompt_ms += hop_pf_ms
                 prompt_n += int(tim.get("prompt_n", 0))
                 if hop_i == 1:
                     cache_n = int(tim.get("cache_n", 0))
-                pred_ms += float(tim.get("predicted_ms", 0.0))
-                hop_pred_n = int(tim.get("predicted_n", len(emitted_toks)))
+                pred_ms += hop_pred_ms
                 pred_n += hop_pred_n
                 draft_n += int(tim.get("draft_n", 0))
                 draft_acc += int(tim.get("draft_n_accepted", 0))
-                roll_hops = hop_i
+
+                if in_think_phase:
+                    dp_think_tok += hop_pred_n
+                    dp_think_ms += hop_pred_ms
+                elif dp_transitioned:
+                    if dp_code_tok == 0:
+                        dp_resume_pf_ms = hop_pf_ms
+                    dp_code_tok += hop_pred_n
+                    dp_code_ms += hop_pred_ms
 
                 stop_type = str(resp.get("stop_type") or "").lower()
+                stopping_word = str(resp.get("stopping_word") or "")
                 hit_eos = (
                     bool(resp.get("stopped_eos"))
                     or bool(resp.get("stopped_word"))
@@ -1635,25 +1779,68 @@ class PhotonApogeeServerState:
                     or (not hit_eos and hop_pred_n >= max(1, hop_max_new - 8))
                 )
 
+                # Dual-Phase transition: thinking ended cleanly on <|end_message|> -> shift to Coding Gear!
+                if (
+                    in_think_phase
+                    and not aborted
+                    and pred_n < total_budget
+                    and (
+                        bool(cur_state.get("think_closed"))
+                        or stopping_word == "<|end_message|>"
+                        or (hit_eos and stopping_word == "" and cur_state["mode"] == "idle")
+                    )
+                    and stopping_word not in ("<|content_model_end_sampling|>", "<|end_of_text|>", "<eos>")
+                ):
+                    bridge_toks = (
+                        [self.id_model]
+                        if (emitted_toks and emitted_toks[-1] == self.id_end_msg)
+                        else [self.id_end_msg, self.id_model]
+                    )
+                    all_gen_tokens.extend(bridge_toks)
+                    in_think_phase = False
+                    dp_transitioned = True
+                    cur_state = {"mode": "header", "hdr_toks": [], "tool_toks": [], "cur_tool_hdr": ""}
+                    cand_prompt = cur_prompt + emitted_toks + bridge_toks
+                    if len(cand_prompt) <= self.eng.n_ctx - 512:
+                        cur_prompt = cand_prompt
+                    else:
+                        # Thinking filled almost the entire window -> seamlessly roll before Phase 2!
+                        rolled_this_req = True
+                        roll_hops += 1
+                        cur_prompt, r_c_ms, r_s_ms, _, _ = self._build_rolling_continuation_prompt(
+                            base_prompt_tokens=reconstructed,
+                            all_gen_tokens=all_gen_tokens,
+                            started_with_thinking=started_with_thinking,
+                            raw_completion=raw_completion,
+                            last_user_text=last_user_text,
+                            roll_hop=roll_hops,
+                            snap_code_blocks=snap_code_blocks,
+                        )
+                        compress_ms += r_c_ms
+                        select_ms += r_s_ms
+                    continue
+
                 if aborted or hit_eos or not hit_limit:
                     break
                 if pred_n >= total_budget or hop_i >= max_roll_hops or len(all_gen_tokens) < 256:
                     break
 
                 # Hit KV window mid-generation -> seamlessly roll earlier thought into PHOTON GPU sidecar!
+                rolled_this_req = True
+                roll_hops += 1
                 cur_prompt, r_c_ms, r_s_ms, older_n, recalled_n = self._build_rolling_continuation_prompt(
                     base_prompt_tokens=reconstructed,
                     all_gen_tokens=all_gen_tokens,
                     started_with_thinking=started_with_thinking,
                     raw_completion=raw_completion,
                     last_user_text=last_user_text,
-                    roll_hop=hop_i + 1,
+                    roll_hop=roll_hops,
                     snap_code_blocks=snap_code_blocks,
                 )
                 compress_ms += r_c_ms
                 select_ms += r_s_ms
                 print(
-                    f"[PHOTON-v3] #{req_idx} ROLL-HOP {hop_i + 1} | total_out={pred_n} tok"
+                    f"[PHOTON-v4] #{req_idx} ROLL-HOP {roll_hops} | total_out={pred_n} tok"
                     f" | compressed_thought={older_n}->{recalled_n} tok (comp={r_c_ms:.1f}ms, scan={r_s_ms:.1f}ms)"
                     f" | new_prompt={len(cur_prompt)} tok | mode={cur_state['mode']} | resuming seamlessly!",
                     flush=True,
@@ -1665,15 +1852,29 @@ class PhotonApogeeServerState:
             tool_calls = tool_calls_all
             pred_tps = (pred_n / max(1e-6, pred_ms / 1000.0)) if pred_ms > 0 else 0.0
 
+            dp_log = ""
+            if dp_transitioned:
+                th_tps = (dp_think_tok / max(1e-6, dp_think_ms / 1000.0)) if dp_think_ms > 0 else 0.0
+                cd_tps = (dp_code_tok / max(1e-6, dp_code_ms / 1000.0)) if dp_code_ms > 0 else 0.0
+                self.last_dual_phase = {
+                    "dual_phase_active": True,
+                    "phase1_think_tok": dp_think_tok,
+                    "phase1_think_tps": round(th_tps, 1),
+                    "phase2_resume_ms": round(dp_resume_pf_ms, 1),
+                    "phase2_code_tok": dp_code_tok,
+                    "phase2_code_tps": round(cd_tps, 1),
+                }
+                dp_log = f" | dual[think={th_tps:.0f}->code={cd_tps:.0f}t/s, resume={dp_resume_pf_ms:.0f}ms]"
+
             total_pf_ms = compress_ms + select_ms + prompt_ms
             total_ms = compress_ms + select_ms + srv_wall_ms
             acc_rate = (draft_acc / draft_n) if draft_n > 0 else 0.0
             print(
-                f"[PHOTON-v3] #{req_idx} {route_tag}"
+                f"[PHOTON-v4] #{req_idx} {route_tag}"
                 f"{'(hit)' if cache_hit else ''}"
                 f"{f'[roll={roll_hops}]' if roll_hops > 1 else ''}"
                 f" | in={raw_len}->{len(reconstructed)} (kv_cache={cache_n}, pf_new={prompt_n}, arch={arch_len})"
-                f" | out={pred_n} tok @ {pred_tps:.1f} tok/s (acc={acc_rate*100:.1f}%)"
+                f" | out={pred_n} tok @ {pred_tps:.1f} tok/s (acc={acc_rate*100:.1f}%){dp_log}"
                 f" | tools={len(tool_calls)} | think_chars={len(reasoning)} | txt_chars={len(content)}"
                 f" | pf={total_pf_ms:.0f}ms | e2e={total_ms/1000:.2f}s",
                 flush=True,
@@ -1713,7 +1914,7 @@ def make_handler(state: PhotonApogeeServerState):
                 pass
 
         def log_message(self, fmt: str, *args) -> None:
-            print(f"[PHOTON-v3] {self.address_string()} - {fmt % args}", flush=True)
+            print(f"[PHOTON-v4] {self.address_string()} - {fmt % args}", flush=True)
 
         def _send_cors(self) -> None:
             self.send_header("Access-Control-Allow-Origin", "*")
@@ -1749,12 +1950,17 @@ def make_handler(state: PhotonApogeeServerState):
             if path == "/health":
                 self._send_json({
                     "status": "ok",
-                    "engine": "PHOTON v3 Apogee",
+                    "engine": "PHOTON v4 Hyper",
                     "model_id": MODEL_ID,
                     "base_model": state.base_model_name,
                     "spec_type": state.eng.spec_type,
                     "speculative_active": state.speculative_active,
                     "n_ctx": state.eng.n_ctx,
+                    "n_ubatch": state.eng.n_ubatch,
+                    "spec_draft_n_ubatch": state.eng.spec_draft_n_ubatch,
+                    "dual_phase_coding": state.dual_phase_coding,
+                    "coding_temp": state.coding_temp,
+                    "json_tool_mirror": state.json_tool_mirror,
                     "cuda_kv_mib": round(state.eng.cuda_kv_mib, 2),
                     "sidecar_vram_mib": round(state.eng.sidecar_vram_mib, 2),
                     "default_temperature": state.default_temperature,
@@ -1772,7 +1978,7 @@ def make_handler(state: PhotonApogeeServerState):
                             "id": MODEL_ID,
                             "object": "model",
                             "created": int(time.time()),
-                            "owned_by": "unofficial-photon-v3-apogee",
+                            "owned_by": "unofficial-photon-v4-hyper",
                             "context_length": 1048576,
                             "max_model_len": 1048576,
                             "meta": {"n_ctx_train": 1048576},
@@ -1792,7 +1998,7 @@ def make_handler(state: PhotonApogeeServerState):
                 })
                 return
             if path == "/version":
-                self._send_json({"version": "photon-v3-apogee"})
+                self._send_json({"version": "photon-v4-hyper"})
                 return
             self._send_json({"error": f"Not found: {path}"}, code=404)
 
@@ -1814,6 +2020,9 @@ def make_handler(state: PhotonApogeeServerState):
 
             raw_temp = req.get("temperature")
             temp = float(raw_temp) if raw_temp is not None else state.default_temperature
+            req_min_p = float(req["min_p"]) if req.get("min_p") is not None else None
+            req_top_p = float(req["top_p"]) if req.get("top_p") is not None else None
+            req_top_k = int(req["top_k"]) if req.get("top_k") is not None else None
             stream = bool(req.get("stream", False))
             photon_mode = str(req.get("photon_mode") or "auto")
             snap_code = bool(req.get("snap_code_blocks", True))
@@ -1925,6 +2134,9 @@ def make_handler(state: PhotonApogeeServerState):
                             on_event=_on_live_event,
                             seed=req_seed,
                             photon_roll_window=roll_window,
+                            min_p=req_min_p,
+                            top_p=req_top_p,
+                            top_k=req_top_k,
                         )
                         finish_reason = "tool_calls" if tool_calls else "stop"
                         usage_obj = {
@@ -1951,6 +2163,7 @@ def make_handler(state: PhotonApogeeServerState):
                             "thinking_effort": effort,
                             "cuda_kv_mib": round(m.cuda_kv_mib, 2),
                             "sidecar_vram_mib": round(m.sidecar_vram_mib, 2),
+                            **state.last_dual_phase,
                         }
                         try:
                             _emit_chunk({}, finish=finish_reason, extra={"usage": usage_obj, "photon_metrics": metrics_dict})
@@ -1974,6 +2187,9 @@ def make_handler(state: PhotonApogeeServerState):
                         tools=tools,
                         seed=req_seed,
                         photon_roll_window=roll_window,
+                        min_p=req_min_p,
+                        top_p=req_top_p,
+                        top_k=req_top_k,
                     )
                     finish_reason = "tool_calls" if tool_calls else "stop"
                     usage_obj = {
@@ -2000,6 +2216,7 @@ def make_handler(state: PhotonApogeeServerState):
                         "thinking_effort": effort,
                         "cuda_kv_mib": round(m.cuda_kv_mib, 2),
                         "sidecar_vram_mib": round(m.sidecar_vram_mib, 2),
+                        **state.last_dual_phase,
                     }
 
                     msg_obj: Dict[str, Any] = {"role": "assistant", "content": content}
@@ -2063,7 +2280,7 @@ def make_handler(state: PhotonApogeeServerState):
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="PHOTON v3 Apogee OpenAI-Compatible API + Web Chat Server")
+    parser = argparse.ArgumentParser(description="PHOTON v4 Hyper OpenAI-Compatible Agentic Coding API + Web Chat Server")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8088)
     parser.add_argument("--model", default=DEFAULT_BASE_MODEL, help="Path to Inkling-2-Mini GGUF (or set PHOTON_BASE_MODEL)")
@@ -2071,18 +2288,24 @@ def main() -> None:
     parser.add_argument("--draft", default=DEFAULT_DRAFT, help="Optional DSpark draft GGUF (or set PHOTON_DRAFT_MODEL)")
     parser.add_argument("--llama-bin-dir", default=DEFAULT_LLAMA_BIN_DIR, help="Directory containing llama-server binary (or set PHOTON_LLAMA_BIN_DIR)")
     parser.add_argument("--n-ctx", type=int, default=65536)
-    parser.add_argument("--direct-threshold", type=int, default=36864)
-    parser.add_argument("--budget", type=int, default=20480)
+    parser.add_argument("--n-ubatch", type=int, default=1024, help="Physical ubatch size (1024 verifies 512-tok drafts in 1 CUDA pass)")
+    parser.add_argument("--spec-draft-n-ubatch", type=int, default=1024, help="Draft context ubatch size for 1-pass DSpark KV sync")
+    parser.add_argument("--direct-threshold", type=int, default=24576, help="Lossless direct threshold before PHOTON Epoch compaction (lean n_past boosts decode)")
+    parser.add_argument("--budget", type=int, default=14336, help="PHOTON Epoch compacted base budget")
     parser.add_argument("--kv-type", default="f16", choices=["f16", "q8_0", "q5_0", "q4_0"])
     parser.add_argument("--default-temp", type=float, default=1.0)
     parser.add_argument("--default-effort", type=float, default=0.99)
     parser.add_argument("--max-output-ceiling", type=int, default=1_048_576)
-    parser.add_argument("--spec-type", default="auto", help="auto | ngram-mod | ngram-mod,draft-dspark | none")
-    parser.add_argument("--spec-n-max", type=int, default=4)
+    parser.add_argument("--spec-type", default="auto", help="auto | ngram-simple | ngram-simple,draft-dspark | ngram-mod,draft-dspark | none")
+    parser.add_argument("--spec-n-max", type=int, default=5)
     parser.add_argument("--spec-p-min", type=float, default=0.0)
-    parser.add_argument("--spec-draft-sampling", default="probabilistic", choices=["probabilistic", "greedy"])
-    parser.add_argument("--spec-ngram-match", type=int, default=12)
-    parser.add_argument("--spec-ngram-max", type=int, default=64)
+    parser.add_argument("--spec-draft-sampling", default="greedy", choices=["greedy", "probabilistic"])
+    parser.add_argument("--spec-ngram-match", type=int, default=16)
+    parser.add_argument("--spec-ngram-max", type=int, default=512)
+    parser.add_argument("--backend-sampling", action="store_true", default=False, help="Enable experimental llama.cpp GPU backend sampling (-bs)")
+    parser.add_argument("--dual-phase-coding", action=argparse.BooleanOptionalAction, default=True, help="Think at user temp -> instant KV-cached shift to coding_temp for code/tool emission")
+    parser.add_argument("--coding-temp", type=float, default=0.0, help="Phase-2 code/tool emission temperature for Dual-Phase Coding Gear")
+    parser.add_argument("--json-tool-mirror", action=argparse.BooleanOptionalAction, default=True, help="JSON-normalize raw multi-line tool dumps when write_file/edit_file tools are declared")
     args = parser.parse_args()
 
     if not os.path.exists(args.model):
@@ -2097,13 +2320,13 @@ def main() -> None:
         )
 
     if args.spec_type == "auto":
-        # Empirically verified optimal temp=1.0 cascade: probabilistic DSpark(n=4, p_min=0.0) + ngram-mod(12/64)
-        # gives 204.7 tok/s (2.23x baseline) on code edits AND 94.6 tok/s on creative thinking!
-        chosen_spec = "ngram-mod,draft-dspark" if os.path.exists(args.draft) else "ngram-mod"
+        # PHOTON v4 empirically verified 800-927+ tok/s coding & agentic cascade:
+        # zero-collision exact ngram-simple(16/512) -> DSpark-Q4_0(n=5, p_min=0.0, greedy, ub=1024, d_ub=1024)!
+        chosen_spec = "ngram-simple,draft-dspark" if os.path.exists(args.draft) else "ngram-simple"
     else:
         chosen_spec = args.spec_type
 
-    print("Booting PHOTON v3 Apogee Engine on RTX 4090...", flush=True)
+    print("Booting PHOTON v4 Hyper Engine on RTX 4090...", flush=True)
     eng_kwargs: Dict[str, Any] = dict(
         base_model_path=args.model,
         sidecar_gguf_path=args.sidecar,
@@ -2112,11 +2335,13 @@ def main() -> None:
         spec_draft_n_max=args.spec_n_max,
         spec_draft_p_min=args.spec_p_min,
         spec_draft_sampling=args.spec_draft_sampling if "draft-" in chosen_spec else None,
+        spec_draft_n_ubatch=args.spec_draft_n_ubatch if "draft-" in chosen_spec else None,
+        backend_sampling=args.backend_sampling,
         spec_ngram_n=args.spec_ngram_match,
         spec_ngram_m=args.spec_ngram_max,
         n_ctx=args.n_ctx,
-        n_batch=2048,
-        n_ubatch=512,
+        n_batch=max(2048, args.n_ubatch),
+        n_ubatch=args.n_ubatch,
         flash_attn=True,
         swa_full=False,
         kv_type_k=args.kv_type,
@@ -2153,23 +2378,27 @@ def main() -> None:
         default_temperature=args.default_temp,
         default_thinking_effort=args.default_effort,
         max_output_ceiling=args.max_output_ceiling,
+        dual_phase_coding=args.dual_phase_coding,
+        coding_temp=args.coding_temp,
+        json_tool_mirror=args.json_tool_mirror,
     )
     state.speculative_active = spec_slot_ok
     httpd = ThreadingHTTPServer((args.host, args.port), make_handler(state))
     spec_desc = (
-        f"{eng.spec_type} (ngram={args.spec_ngram_match}/{args.spec_ngram_max} -> DSpark n={args.spec_n_max}, p_min={args.spec_p_min}, {args.spec_draft_sampling}, active={spec_slot_ok})"
+        f"{eng.spec_type} (n={args.spec_ngram_match}/m={args.spec_ngram_max} -> DSpark n={args.spec_n_max}, p_min={args.spec_p_min}, {args.spec_draft_sampling}, ub={args.n_ubatch}/{args.spec_draft_n_ubatch}, active={spec_slot_ok})"
         if "draft-" in eng.spec_type
-        else f"{eng.spec_type} (ngram={args.spec_ngram_match}/{args.spec_ngram_max}, active={spec_slot_ok})"
+        else f"{eng.spec_type} (n={args.spec_ngram_match}/m={args.spec_ngram_max}, ub={args.n_ubatch}, active={spec_slot_ok})"
     )
     print(
         f"\n============================================================\n"
-        f"  PHOTON v3 APOGEE SERVER READY!\n"
+        f"  PHOTON v4 HYPER SERVER READY!\n"
         f"  Web Chat UI : http://{args.host}:{args.port}/\n"
         f"  OpenAI API  : http://{args.host}:{args.port}/v1\n"
         f"  Health Check: http://{args.host}:{args.port}/health\n"
         f"  Model       : {os.path.basename(args.model)} (99.2% ret.)\n"
         f"  Speculation : {spec_desc}\n"
-        f"  Sidecar     : {eng.sidecar_vram_mib:.2f} MiB (INT4 folded)\n"
+        f"  Coding Gear : dual_phase={args.dual_phase_coding} (code_temp={args.coding_temp}), json_tool_mirror={args.json_tool_mirror}\n"
+        f"  Sidecar     : {eng.sidecar_vram_mib:.2f} MiB (INT4 folded + Multi-Anchor L2)\n"
         f"  Fixed KV    : {eng.cuda_kv_mib:.1f} MiB ({args.kv_type}, n_ctx={args.n_ctx})\n"
         f"  Direct Loss : <= {eng.direct_threshold} tok (cache_prompt=True); PHOTON budget={args.budget}\n"
         f"  Rolling Out : PHOTON Rolling-Thought Continuation up to {args.max_output_ceiling:,} tok (1M)!\n"

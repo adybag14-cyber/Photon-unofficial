@@ -1,6 +1,6 @@
-# Unofficial PHOTON (v3 — Apogee Edition)
+# Unofficial PHOTON (v4 — Hyper Agent Edition)
 
-**Breaking `504.1 tok/s` (`527.0` AST) Single-Stream Decode, `100,000,000` (100M) Live Context Tokens (`156.05M eff tok/s` Cached in `13.88 GiB` Total GPU!), and `1.97×` Above the RTX 4090 `1,008 GB/s` Physical FP16 Roofline on 26B `Inkling-2-Mini`**
+**Breaking `907.5–927.0 tok/s` Single-Stream Coding & Hermes `write_file` Decode (`1,005.8 tok/s` Live Mid-Stream!), `100,000,000` (100M) Live Context Tokens (`156.05M eff tok/s` Cached in `13.88 GiB` Total GPU!), and `1.97×` Above the RTX 4090 `1,008 GB/s` Physical FP16 Roofline on 26B `Inkling-2-Mini`**
 
 [![HuggingFace Model](https://img.shields.io/badge/HuggingFace-Tdamre%2FPhoton--Unofficial--Inkling--2--Mini-FFD21E?logo=huggingface&logoColor=black)](https://huggingface.co/Tdamre/Photon-Unofficial-Inkling-2-Mini)
 [![Research Paper](https://img.shields.io/badge/Paper-PHOTON__Unofficial__Paper.md-0072B2)](paper/PHOTON_Unofficial_Paper.md)
@@ -15,8 +15,8 @@ Inspired by Fujitsu's ACL 2026 **PHOTON** (*Parallel Hierarchical Operation for 
    - Exact $L$-level hierarchical encoder/decoder, Eq. 1 multi-level $\mathcal{L}_{\text{rec}}$, frequency-dependent YaRN RoPE, strict causality (`0.00e+00`), `HierGen` parity (`1.01e-06`), Theorem B.6 `RecGen` equivalence (`0.00e+00`), and **live `TritonPackedKVCache` native-GQA integration inside `PhotonLM.generate()` (`10/10` GPU tests pass; `3.88×`/`5.95×`/`7.53×` real VRAM cut @ `0.9954–0.9998` logit cosine)**.
    - **v3/v4 Ada Tensor-Core (`tl.dot` HMMA) GQA-Fused Bit-Packed Triton TurboQuant** (`max_abs_err = 6.10e-05`, `cos = 1.000000`) **shatters the RTX 4090 `1,008 GB/s` physical FP16 speed-of-light** across *three* packed kernels — with **`v4 Turbo2-MSE` (`7.53×` real VRAM cut, `6.50 GiB` for 48L @ 256K)** beating the hardware FP16 roofline starting at just **64K tokens (`0.200 ms = 1.33×` SoL, `1,345 GB/s`)** and hitting **`0.540 ms @ 256K` (`1.97×` faster than physical FP16 SoL, `1,989 GB/s` eff. BW, `34.2×` vs. SDPA!!)** alongside **`Turbo4-MSE`** (`0.561 ms = 1.90×` SoL, `1,913 GB/s`, `3.88×` VRAM) and **`Turbo2.5-QJL`** (`0.949 ms = 1.12×` SoL, `1,132 GB/s`, `5.95×` VRAM).
    - **`1.77×` full-step training speedup** (`34.9K → 61.8K tok/s`) on a `751.9M` Track A `PhotonLM` via `torch.compile(mode="max-autotune-no-cudagraphs")` Triton BF16 (and `1.59×` / `-0.73 GB` VRAM via Compiled Dynamic FP8).
-2. **Track B — Frozen-GGUF 26B `Inkling-2-Mini` Sidecar Engine (`photon/sidecar.py`, `photon/engine.py`, `photon/speculative.py`, `native/photon_bridge.cpp`):**
-   - **Breaking `500+ tok/s` Single-Stream Decode on 26B `Inkling-2-Mini`:** Native C++ **`ngram-mod(match=16, m=128) -> DSpark-Q4_0(198 MiB, n=7)` Hybrid Cascades** + `81.4 MiB` INT4 sidecar achieve **`504.1 tok/s` verified peak** (`96.4%` acc, `476` tokens + 64K prefill in `1.57 s` E2E, `290.0 tok/s` 5-task mean, `5/5`) — and **`527.0 tok/s` verified** (`n_ctx=2560`) / **`300.8 tok/s` 6-task mean (`6/6` = 100%)** with AST code-block snapping (plus **`285.2` mean / `475.3 tok/s` peak, `6/6` inside `8.9 GB` total VRAM** on `IQ2_S`!).
+2. **Track B — Frozen-GGUF 26B `Inkling-2-Mini` Sidecar & Hyper Coding-Agent Engine (`photon/sidecar.py`, `photon/speculative.py`, `photon/server.py`, `native/photon_bridge.cpp`):**
+   - **PHOTON v4 Hyper — Breaking `907.5–927.0 tok/s` Single-Stream Coding & Hermes Agent Decode on 26B `Inkling-2-Mini`:** Replacing modulo-colliding `ngram-mod` with **zero-collision `ngram-simple(n=16, m=512) -> DSpark-Q4_0(n=5, greedy)`**, raising physical & draft verification batches to **`-ub 1024 / --spec-draft-n-ubatch 1024`** (`pp512 = 2,346 tok/s`, `pp1024 = 2,923 tok/s`), and adding **Dual-Phase Coding Gear** (`temp=1.0` creative thinking → token-ID `</thinking>` switch → `temp=0.0` code/tool emission) + **JSON-Normalized Tool Mirror** (losslessly JSON-escaping raw `read_file` dumps for exact `\\n`/`\\"` token alignment inside `write_file`!) pushes **live OpenAI SSE single-stream decode** to **`927.0 tok/s`** peak (`835.4 tok/s` live SSE TypeScript edit, `82.9%` acc), **`907.5 tok/s` (`1,005.8 tok/s` mid-stream!)** on real `3,367`-token Hermes `write_file` JSON tool calls (`794.2 tok/s` right after `temp=1.0` Dual-Phase thinking!), **`550.9 tok/s`** inside a **`104,985`-token** zero-amnesia Epoch KV-hit session (`981 ms` prefill = `107K eff tok/s`), and an honest **`150.8–233.0 tok/s`** (`2.0–3.0×` baseline) on 100% pure novel from-scratch coding!
    - **`100,000,000` (100M!!) Live Context Tokens on ONE RTX 4090 (`9/9` = 100% Pass Across 32M, 64M, & 100M!):** `17.88 TiB` dense FP16 KV equivalent (**`228.9×` an 80 GB H100!**) served inside **`13.88 GiB` total GPU VRAM (`nvidia-smi` — >10 GB still free!)** with `85.5 MiB` fixed `Q4_0` KV (**`219,298×` KV cut, `0.000073 eff bpe`**; **`8,232×` full-state cut** incl. entire `2.06 GiB` 100M GPU index!) at **`9.87M eff tok/s` cold (`10.13 s`)** and **`156.05 MILLION eff tok/s` cached Turn 2 (`640.8 ms`)**!
    - **Closing Algorithmic & Codebase Frontiers:** 2-Hop Agentic Re-Scanning (`0/4 → 4/4` blind bridges up to 1M tokens), **Stratified L2 Map-Reduce** (`summarize_shipment` `0/3 → 3/3` + 128K 8-Depot exact `$624,000` summation in `8.88 s`), and **Language-Agnostic AST / Code-Block Boundary Span Snapping** lifting 64K full-service refactoring to **`6/6` (100%)** and quadrupling live `1,572,529`-token real `llama.cpp` C++/CUDA codebase accuracy (**`1/5 → 4/5` = 80%**, incl. blind 2-hop CUDA macro trace & live C++ refactoring at `197–235 tok/s`)!
 
@@ -39,6 +39,7 @@ Inspired by Fujitsu's ACL 2026 **PHOTON** (*Parallel Hierarchical Operation for 
 | **PHOTON v3 `IQ2_S` Cascade + AST Snap (`m=128`)** | **8.90 GB** | 336.0 MiB (`F16`) | 761 ms (86K/s) | **`475.3` peak / `285.2` mean** | **6/6** (100%, sub-9 GB VRAM incl. 1,068t svc!) |
 | **PHOTON v3 `IQ3_S` Cascade + AST Snap (`m=128`)** | **11.15 GB** | 336.0 MiB (`F16`) | 709 ms (`1.80 s` E2E) | **`496.3` (`527.0`* ) / `300.8` mean** | **6/6** (100%, incl. 1,073t svc @ `470.8 tok/s`!) |
 | **PHOTON v3 `IQ3_S` Cascade (`m=128`, `INT4` 81 MiB)** | **11.11 GB** | 320.0 MiB (`F16`) | 590 ms (`1.57 s` E2E!) | **`504.1` peak / `290.0` mean** | **5/5** (**`40.7×` faster decode** vs dense 64K!) |
+| **PHOTON v4 Hyper `IQ3_S` Live Coding & Hermes SSE** | **17.4 GiB** (`64K` `F16` KV) | 2,368 MiB (`64K`) | `981 ms` @ `105K` Epoch (`107K/s`) | **`927.0` peak (`907.5` `write_file`, `151–233` novel!)** | **6/6 Live SSE** (Dual-Phase + JSON Mirror + 105K Zero-Amnesia!) |
 | **PHOTON v2 Multi-User `np=4`** (`4× 64K` Concurrent) | **11.50 GB** | 646.0 MiB (`161.5/slot`) | 4 simultaneous streams | **`242.5 agg tok/s`** decode | **4/4** (`162.3` E2E agg tok/s) |
 | **PHOTON v3 Live `32M / 64M / 100M` Tokens!** | **12.4–13.9 GiB** (`nvidia-smi`!) | **85.5 MiB (`219,298×` cut!)** | **10.13 s Cold (`9.87M/s`) / `641 ms` Cached (`156.05M/s`!!)** | `0.000073 eff bpe` (vs `17.88 TiB` FP16 = `229× H100`!) | **9/9 (100%)** (`8,232×` full-state cut!) |
 | **PHOTON v3 2-Hop + Stratified MR + 1.57M Repo AST** | 11.1–11.5 GB | `85.5–512 MiB` | `16–21 ms` 2-hop; `8.88 s` 128K sum; `392 ms` 1.57M index | `197–235 tok/s` live C++ refactor | **4/4 2-Hop, 4/4 MR, 4/5 (80%) Real 1.57M Repo!** |
@@ -68,8 +69,8 @@ unofficial-photon/
 │   ├── turboquant.py             # GPU Google TurboQuant (PolarQuant FWHT + Lloyd-Max + 1-bit QJL unbiased residual)
 │   ├── triton_turboquant.py      # v3/v4 Ada TC (HMMA/QMMA) GQA-Fused Bit-Packed Triton TurboQuant (Turbo4/2.5/2) & TritonPackedKVCache
 │   ├── sidecar.py                # Track B: L=2 FP32 .photon.gguf Sidecar + FP16/INT8/FP8/INT4 Folded GPU Tables
-│   ├── speculative.py            # Track B v3: Streaming 100M Engine, AST Code-Block Snapping, 2-Hop, Stratified L2 MR & Hybrid Cascades
-│   ├── server.py                 # Live OpenAI/Hermes Chunked SSE Server + Web Chat UI (3-Zone PHOTON-AGENT + 1M Rolling-Thought!)
+│   ├── speculative.py            # Track B v4: Streaming 100M Engine, Multi-Anchor L2, AST Snapping, 2-Hop, Stratified L2 MR & Cascades
+│   ├── server.py                 # Live PHOTON v4 Hyper OpenAI/Hermes SSE Server (907 tok/s write_file + Dual-Phase + Epoch + 1M Roll!)
 │   ├── engine.py                 # Track B v1: Direct ctypes CUDA bridge engine (photon_bridge.dll)
 │   ├── bridge.py                 # Python ctypes wrapper for native CUDA photon_bridge.dll / b13030
 │   ├── gguf_embd.py              # Zero-copy GGUF token_embd extractor & dequantizer (Q8_0 / BF16 / FP16 / FP32)
@@ -79,6 +80,10 @@ unofficial-photon/
 │   ├── build_bridge.cmd          # MSVC build script for build-v2 (UD-Q4_K_XL)
 │   └── build_bridge_b13030.cmd   # MSVC build script for llama.cpp b13030 (inkling2_loop / IQ3_S / IQ2_S)
 ├── benchmarks/
+│   ├── bench_v4_live_hermes.py           # PHOTON v4 Live OpenAI/Hermes SSE E2E (907.5 tok/s write_file, Dual-Phase, 105K Epoch!)
+│   ├── bench_v4_exact_ngram.py           # Zero-collision ngram-simple(16/512) vs ngram-mod/map-k/k4v sweep (5/5 @ 64K!)
+│   ├── bench_v4_overhead_lab.py          # 927.0 tok/s peak + DSpark-5/7 & 262K-vocab logit PCIe ceiling profiling
+│   ├── bench_v4_backend_sampling.py      # GPU --backend-sampling (-bs) sweep (846.9 tok/s write_file, 233.0 tok/s pure novel!)
 │   ├── bench_phase5_500tps.py            # 504.1 tok/s Hybrid Cascade (m=128) + pp128 verify ceiling (1,865 tok/s)
 │   ├── bench_phase5_64m_limit.py         # Live 32M / 64M / 100,000,000-token single-GPU scaling (9/9 PASS, 156M eff tok/s!)
 │   ├── bench_phase5_triton_v4.py         # v4 TC Turbo2-MSE (1.97x FP16 SoL, 1,989 GB/s, 7.53x VRAM) & FP8-QMMA kernels
@@ -108,9 +113,9 @@ unofficial-photon/
 
 ---
 
-## Live OpenAI / Hermes Streaming Server (`photon/server.py`)
+## Live OpenAI / Hermes Streaming Server (`photon/server.py` — PHOTON v4 Hyper)
 
-`photon/server.py` turns the **PHOTON v3 Apogee** engine into a drop-in **OpenAI-compatible live-streaming HTTP server** (plus a built-in dark-mode Web Chat UI with live collapsible thinking blocks & telemetry) designed for agentic coding IDEs (**Hermes**, **Cline**, **Cursor**, **OpenAI SDK**).
+`photon/server.py` turns the **PHOTON v4 Hyper** engine into a drop-in **OpenAI-compatible live-streaming HTTP server** (plus a built-in dark-mode Web Chat UI with live collapsible thinking blocks & telemetry) engineered specifically for **800–927+ tok/s single-stream coding & agentic IDEs** (**Hermes**, **Cline**, **Cursor**, **OpenAI SDK**).
 
 ### Quick Start
 
@@ -118,23 +123,18 @@ unofficial-photon/
 # 1. Download the 84.55 MiB PHOTON sidecar from HuggingFace
 huggingface-cli download Tdamre/Photon-Unofficial-Inkling-2-Mini inkling2_mini.photon.gguf --local-dir weights
 
-# 2. Launch the live-streaming server on http://127.0.0.1:8088
+# 2. Launch the PHOTON v4 Hyper live-streaming server on http://127.0.0.1:8088
 python photon/server.py \
   --model /path/to/Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf \
   --sidecar weights/inkling2_mini.photon.gguf \
-  --host 127.0.0.1 --port 8088 \
-  --n-ctx 65536 --direct-threshold 36864 --budget 20480 \
-  --max-output-ceiling 1048576 \
-  --spec-type auto --spec-n-max 4 --spec-p-min 0.0 --spec-draft-sampling probabilistic \
-  --spec-ngram-match 12 --spec-ngram-max 64 \
-  --default-temp 1.0 --default-effort 0.99
+  --host 127.0.0.1 --port 8088
 ```
 
-*(You can also set `PHOTON_BASE_MODEL`, `PHOTON_SIDECAR`, `PHOTON_DRAFT_MODEL`, and `PHOTON_LLAMA_BIN_DIR` environment variables instead of passing CLI paths.)*
+*(All PHOTON v4 Hyper flags are enabled by default: `--n-ctx 65536 --n-ubatch 1024 --spec-draft-n-ubatch 1024 --direct-threshold 24576 --budget 14336 --max-output-ceiling 1048576 --spec-type auto --spec-ngram-match 16 --spec-ngram-max 512 --spec-n-max 5 --spec-p-min 0.0 --spec-draft-sampling greedy --dual-phase-coding --coding-temp 0.0 --json-tool-mirror`. You can also set `PHOTON_BASE_MODEL`, `PHOTON_SIDECAR`, `PHOTON_DRAFT_MODEL`, and `PHOTON_LLAMA_BIN_DIR` environment variables.)*
 
 **Endpoints:**
 - **Web Chat UI (Live Streaming):** `http://127.0.0.1:8088/`
-- **OpenAI / Hermes Base URL:** `http://127.0.0.1:8088/v1` (Model ID: `photon-v3-apogee-inkling-2-mini-iq3s`)
+- **OpenAI / Hermes Base URL:** `http://127.0.0.1:8088/v1` (Model ID: `photon-v4-hyper-inkling-2-mini-iq3s`)
 - **Agent / llama.cpp Metadata:** `/v1/models`, `/api/v1/models`, `/props`, `/v1/props`, `/health` (all advertise `context_length: 1048576`)
 
 ```python
@@ -142,7 +142,7 @@ from openai import OpenAI
 
 client = OpenAI(base_url="http://127.0.0.1:8088/v1", api_key="photon")
 stream = client.chat.completions.create(
-    model="photon-v3-apogee-inkling-2-mini-iq3s",
+    model="photon-v4-hyper-inkling-2-mini-iq3s",
     messages=[{"role": "user", "content": "Design a 3D physics loop in vanilla JS."}],
     temperature=1.0,
     extra_body={"reasoning_effort": "xhigh"},  # none|minimal|low|medium|high|xhigh (0.0..0.99)
@@ -156,22 +156,29 @@ for chunk in stream:
         print(delta.content, end="", flush=True)
 ```
 
-### How It Works Under the Hood
+### PHOTON v4 Hyper Live Benchmarks (`http://127.0.0.1:8088/v1/chat/completions`, Real Chunked SSE, 1× RTX 4090)
 
-1. **Epoch Append-Only 3-Zone `PHOTON-AGENT` Memory (Zero Tool-Loop Amnesia + `45×` Faster Multi-Turn Prefill):**
-   - Sessions up to `--direct-threshold` (`36,864` tok inside `n_ctx=65,536`, `2,288 MiB` `F16` KV) run **100% lossless direct** with prefix KV reuse (`cache_prompt=True` — verified `78–252 ms` prefill on `14.4K`-token Hermes tool turns!), dropping old completed `reasoning_content` scratchpads so prior thinking never bloats later turns.
-   - Above `36,864` tokens (up to `100M` tokens), `PHOTON-AGENT` partitions multi-turn agent histories cleanly into **3 zones** (Pinned Prefix `tool_declare`/system/all earlier user goals + `81.38 MiB` GPU Archive + Pinned Working Tail with zero-orphan tool pairing and a `1,536`-tok per-tool cap) **and freezes each compacted Epoch base (`~20.5K` tok)**:
-     - Consecutive autonomous `assistant/tool` turns strictly **append** onto the frozen Epoch base until reaching `36,864` tokens (~15–25 turns per epoch!), achieving **`99.4%` KV cache reuse (`216–241 ms` prefill = `274K–397K eff tok/s` on `66K–86K` sessions — `45×–56×` faster than re-prefilling every turn!)**.
-     - Fresh human `role="user"` follow-ups automatically run a new `PHOTON-AGENT` GPU scan over the full archive (`~250 ms` on GPU) so archival questions always retrieve freshly.
-2. **Real-Time Chunked SSE Streaming + Bit-Exact Native Token-ID Parser + Disconnect Abort:**
-   - Streams `Transfer-Encoding: chunked` OpenAI SSE immediately (initial role delta in `~18 ms`, first live thinking token in `~186 ms`), preventing IDE 60 s stream-stale watchdogs during deep `xhigh` thinking.
-   - Splits `Inkling-2-Mini`'s native control token IDs (`<|content_thinking|>=200008`, `<|content_text|>=200004`, `<|content_invoke_tool_json|>`, `<|content_model_end_sampling|>=200006`) cleanly into `reasoning_content`, `content`, and OpenAI `tool_calls` across **all** reasoning levels (including `reasoning_effort="none"` / `0.0`).
-   - Closing/cancelling the client socket immediately aborts the upstream `llama-server` slot (`< 10 ms`) silently with zero orphaned GPU runs.
-3. **PHOTON Rolling-Thought Continuation (`1M` Single-Turn Output Ceiling):**
-   - When an uninterrupted thinking or code generation reaches `n_ctx` (`stop_type == "limit"`) without emitting EOS, `server.py` automatically compresses the earlier output onto the `81.38 MiB` GPU sidecar (keeping the last `3,072` generated tokens verbatim with exact control-mode framing) and resumes seamlessly inside the **same SSE stream** — verified across **4 continuous hops up to `96,000` tokens** (`2.95×` beyond `n_ctx=32,768`) in **`45.8 ms` total GPU compression** at flat **`15.16 GiB` VRAM**!
-4. **Empirical `temp=1.0` Probabilistic Speculative Cascade (`slot_spec=True` Verified at `65K`!):**
-   - In `llama.cpp b13030`, setting `--spec-draft-p-min 0.75` silently disables the entire speculative slot (`slot_spec=False`, `acc=0.0%`), while greedy `n=7, p_min=0.0` over-drafts on creative `temp=1.0` thinking (`79.9 tok/s`).
-   - Switching to **`ngram-mod(12/64) -> DSpark(n=4, p_min=0.0, --spec-draft-sampling probabilistic)`** keeps `slot_spec=True` live at `n_ctx=65,536`, hitting **`204.7 tok/s` (`2.23×` baseline!) on `temp=1.0` TypeScript code edits**, **`110–174 tok/s` (`37–80%` acc) on `66K–86K` agent tool turns**, and **`94.6 tok/s`** on open-ended creative thinking (faster than baseline `93.0 tok/s`)! (`/health` reports `"speculative_active": true` live.)
+| Live OpenAI / Hermes Workload (`Inkling-2-Mini IQ3_S`, `n_ctx=65,536`) | Prompt Context | Output Tokens | Live Single-Stream Decode | Spec Acc | Verified Pass |
+|---|---:|---:|---:|---:|:---:|
+| **Surgical TypeScript Storefront Edit** (`effort=0`, `temp=0.0`, SSE) | `3,133` tok | `3,039` tok | **`835.4 tok/s`** (`927.0` peak in `q8_0` KV!) | `82.9%` | **PASS** |
+| **Hermes Dual-Phase `read_file` → `temp=1.0` Think → `write_file`** *(raw file + JSON Mirror!)* | `3,617` tok | `784` think + `3,321` tool | **`794.2 tok/s`** Phase-2 (`988.6` live mid-stream!) | `70.2%` | **PASS** |
+| **Hermes Turn-2 Follow-Up `write_file` Tool Call** (`effort=0`, SSE) | `7,000` tok | `3,367` tok | **`907.5 tok/s`** (**`1,005.8 tok/s`** live mid-stream!) | `79.9%` | **PASS** |
+| **105K-Token Multi-Turn Agent Session** *(Epoch KV-Hit `981 ms` = `107K eff tok/s` + `write_file`!)* | **`104,985` → `16,293`** | `2,083` tok | **`550.9 tok/s`** *(Zero Amnesia `HYPERION-V4-9981`!)* | `73.2%` | **PASS** |
+| **Pure Novel From-Scratch Coding** *(A* Hex Pathfinder — Zero Prompt Overlap, Honest Floor)* | `56` tok | `600` tok | **`150.8–233.0 tok/s`** *(2.0–3.0× baseline `76.4`)* | `64–67%` | **PASS** |
+
+### How PHOTON v4 Hyper Works Under the Hood
+
+1. **Zero-Collision `ngram-simple(16, 512) -> DSpark-Q4_0(n=5, greedy)` + `-ub 1024 / d_ub 1024`:**
+   - Replaced `ngram-mod` (whose modulo hash table suffered collisions on 3K+ source files, capping edits at `495 tok/s`) with exact zero-collision **`ngram-simple(n=16, m=512)`** paired with **`DSpark-Q4_0(n=5, p_min=0.0, greedy)`** and single-pass `1024`-token target/draft verification (`-ub 1024 --spec-draft-n-ubatch 1024`).
+2. **PHOTON v4 JSON-Normalized Tool Mirror (`--json-tool-mirror`, default ON):**
+   - Raw `read_file` outputs contain unescaped `\n`/`"` tokens, whereas OpenAI `write_file` / `edit_file` tool calls emit JSON-escaped `\\n`/`\\"` tokens — breaking raw n-gram matching (`137.8 tok/s`). When file-writing tools are declared, PHOTON v4 deterministically JSON-normalizes raw multi-line tool dumps (`{"tool_output_format":"json_escaped","content":...}`), preserving 100% lossless text + KV-cache prefix invariance while boosting Turn-1 `write_file` by **5.8× (`137.8 → 794.2–907.5 tok/s`)**!
+3. **PHOTON v4 Dual-Phase Adaptive Coding Gear (`--dual-phase-coding`, default ON):**
+   - When reasoning at creative temperatures (`temp=0.7–1.0`, `effort > 0`), Phase 1 streams live `reasoning_content` at the caller's temperature and detects the exact `<|end_message|>` control token ID the instant `</thinking>` closes — immediately resuming Phase 2 (`<|content_text|>` / `<|content_invoke_tool_json|>`) in the **same live SSE stream** with KV-cache reuse at deterministic `--coding-temp 0.0`!
+4. **Epoch Append-Only 3-Zone `PHOTON-AGENT` Memory + Multi-Anchor L2 Union + 4K Active-File Cap:**
+   - Sessions $\le 24,576$ tokens run **100% lossless direct** (`cache_prompt=True`, lean `n_past` for higher decode speed, dropping old `reasoning_content`).
+   - Above `24,576` tokens (up to `100M`), `PHOTON-AGENT` freezes a `~14.3K`-token Epoch base (Pinned Prefix `tool_declare`/system/all earlier user goals + `81.38 MiB` GPU Archive with MFlashKV-inspired Multi-Anchor L2 Union scoring + Pinned Working Tail with zero-orphan tool pairing, `1,536`-tok older-dump cap, and **`4,096`-tok active newest `read_file` cap** so files being edited are never mid-clipped!). Consecutive autonomous tool turns append strictly for **`99%+` KV cache reuse (`981 ms` prefill on `105K` sessions = `107K eff tok/s`!)**.
+5. **Real-Time Chunked SSE + Exact Token-ID Parser + 1M Rolling-Thought Continuation:**
+   - Streams `Transfer-Encoding: chunked` OpenAI SSE immediately (preventing 60 s IDE timeouts), parses `reasoning_content` / `content` / `tool_calls` bit-exactly across all effort levels (including `effort=0.0` native tool calls), aborts upstream GPU slots in `< 10 ms` on client disconnect, and rolls uninterrupted outputs seamlessly up to **`1,048,576` (1M) tokens** (verified across **4 continuous hops up to `96,000` tokens** in `45.8 ms` total GPU compression at flat `15.16 GiB` VRAM!).
 
 | Run (`Inkling-2-Mini IQ3_S`, `temp=1.0`, `seed=42`, `n_ctx=32,768`) | Effort | Wall-Clock | Output Tok | Decode Speed | Roll Hops | Peak VRAM | Offline 3D HTML (`node --check`) |
 |---|---|---:|---:|---:|---:|---:|---|
