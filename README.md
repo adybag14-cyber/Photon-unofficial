@@ -69,6 +69,7 @@ unofficial-photon/
 │   ├── triton_turboquant.py      # v3/v4 Ada TC (HMMA/QMMA) GQA-Fused Bit-Packed Triton TurboQuant (Turbo4/2.5/2) & TritonPackedKVCache
 │   ├── sidecar.py                # Track B: L=2 FP32 .photon.gguf Sidecar + FP16/INT8/FP8/INT4 Folded GPU Tables
 │   ├── speculative.py            # Track B v3: Streaming 100M Engine, AST Code-Block Snapping, 2-Hop, Stratified L2 MR & Hybrid Cascades
+│   ├── server.py                 # Live OpenAI/Hermes Chunked SSE Server + Web Chat UI (3-Zone PHOTON-AGENT + 1M Rolling-Thought!)
 │   ├── engine.py                 # Track B v1: Direct ctypes CUDA bridge engine (photon_bridge.dll)
 │   ├── bridge.py                 # Python ctypes wrapper for native CUDA photon_bridge.dll / b13030
 │   ├── gguf_embd.py              # Zero-copy GGUF token_embd extractor & dequantizer (Q8_0 / BF16 / FP16 / FP32)
@@ -82,6 +83,7 @@ unofficial-photon/
 │   ├── bench_phase5_64m_limit.py         # Live 32M / 64M / 100,000,000-token single-GPU scaling (9/9 PASS, 156M eff tok/s!)
 │   ├── bench_phase5_triton_v4.py         # v4 TC Turbo2-MSE (1.97x FP16 SoL, 1,989 GB/s, 7.53x VRAM) & FP8-QMMA kernels
 │   ├── bench_phase5_ast_codebase.py      # Language-agnostic AST code-block snapping (64K 6/6 @ 301 tok/s + 1.57M llama.cpp 4/5!)
+│   ├── bench_flappy3d_v2.py              # Wall-clock temp=1.0 3D HTML coding & Option #2 Rolling-Thought vs Baseline GGUF
 │   ├── bench_300tps_finale.py            # 414.3 tok/s Hybrid Cascade (Ngram-Mod -> DSpark-Q4_0 / Q8_0)
 │   ├── bench_350tps_and_multiuser.py     # DSpark quant sweep (Q4_0..Q8_0) + Multi-User np=4/8 server throughput
 │   ├── bench_triton_turboquant_v2.py     # v3 Tensor-Core Triton TurboQuant vs RTX 4090 1,008 GB/s FP16 Roofline
@@ -92,7 +94,7 @@ unofficial-photon/
 │   ├── bench_limits_4m_8m.py             # 4M-8M live scaling & sub-9 GB IQ2_S comparison
 │   ├── bench_kv_quant_and_turbo.py       # Live CUDA KV quant sweep (384 -> 85.5 MiB) & TurboQuant distortion frontier
 │   ├── bench_shrunk_iq3s.py              # 100%-in-VRAM 64K head-to-head on IQ3_S
-│   └── *.json                            # All 17 raw verified RTX 4090 benchmark JSON artifacts
+│   └── *.json                            # All 18 raw verified RTX 4090 benchmark JSON artifacts
 ├── tests/
 │   ├── test_core.py                      # 10/10 GPU suite: causality, HierGen, RecGen Thm B.6, & PhotonLM+TritonPackedKVCache
 │   └── test_engine_edge_cases.py         # Multi-turn, small-body, pad-ID, and 6/6 zero-overlap unseen-domain tests
@@ -103,6 +105,80 @@ unofficial-photon/
 │   └── figures/fig1..fig10_*.png         # All 10 publication-grade figures
 └── hf_card/README.md                     # HuggingFace model card
 ```
+
+---
+
+## Live OpenAI / Hermes Streaming Server (`photon/server.py`)
+
+`photon/server.py` turns the **PHOTON v3 Apogee** engine into a drop-in **OpenAI-compatible live-streaming HTTP server** (plus a built-in dark-mode Web Chat UI with live collapsible thinking blocks & telemetry) designed for agentic coding IDEs (**Hermes**, **Cline**, **Cursor**, **OpenAI SDK**).
+
+### Quick Start
+
+```bash
+# 1. Download the 84.55 MiB PHOTON sidecar from HuggingFace
+huggingface-cli download Tdamre/Photon-Unofficial-Inkling-2-Mini inkling2_mini.photon.gguf --local-dir weights
+
+# 2. Launch the live-streaming server on http://127.0.0.1:8088
+python photon/server.py \
+  --model /path/to/Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf \
+  --sidecar weights/inkling2_mini.photon.gguf \
+  --host 127.0.0.1 --port 8088 \
+  --n-ctx 49152 --direct-threshold 20480 --budget 12288 \
+  --max-output-ceiling 1048576 \
+  --spec-type auto --spec-n-max 4 --spec-p-min 0.75 \
+  --default-temp 1.0 --default-effort 0.99
+```
+
+*(You can also set `PHOTON_BASE_MODEL`, `PHOTON_SIDECAR`, `PHOTON_DRAFT_MODEL`, and `PHOTON_LLAMA_BIN_DIR` environment variables instead of passing CLI paths.)*
+
+**Endpoints:**
+- **Web Chat UI (Live Streaming):** `http://127.0.0.1:8088/`
+- **OpenAI / Hermes Base URL:** `http://127.0.0.1:8088/v1` (Model ID: `photon-v3-apogee-inkling-2-mini-iq3s`)
+- **Agent / llama.cpp Metadata:** `/v1/models`, `/api/v1/models`, `/props`, `/v1/props`, `/health` (all advertise `context_length: 1048576`)
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:8088/v1", api_key="photon")
+stream = client.chat.completions.create(
+    model="photon-v3-apogee-inkling-2-mini-iq3s",
+    messages=[{"role": "user", "content": "Design a 3D physics loop in vanilla JS."}],
+    temperature=1.0,
+    extra_body={"reasoning_effort": "xhigh"},  # none|minimal|low|medium|high|xhigh (0.0..0.99)
+    stream=True,
+)
+for chunk in stream:
+    delta = chunk.choices[0].delta
+    if getattr(delta, "reasoning_content", None):
+        print(delta.reasoning_content, end="", flush=True)
+    if delta.content:
+        print(delta.content, end="", flush=True)
+```
+
+### How It Works Under the Hood
+
+1. **3-Zone `PHOTON-AGENT` Memory (Zero Tool-Loop Amnesia):**
+   - Sessions up to `--direct-threshold` (`20,480` tok inside `n_ctx=49,152`, `1,776 MiB` `F16` KV) run **100% lossless direct** with prefix KV reuse (`cache_prompt=True` — verified `78–252 ms` prefill on `14.4K`-token Hermes tool turns!).
+   - Above `20,480` tokens (up to `100M` tokens), `PHOTON-AGENT` partitions multi-turn agent histories cleanly into:
+     - **Zone 1 (Pinned Prefix — verbatim):** `<|message_system|>tool_declare<|content_xml|>...` schemas + system rules + `Thinking effort level` + original user goal.
+     - **Zone 2 (PHOTON Long-Term Archive — `81.38 MiB INT4` GPU sidecar):** older turns & giant file/log dumps stripped of raw control tags so AST span slicing never breaks chat framing, queried using the user goal + newest tool/error tail.
+     - **Zone 3 (Pinned Active Working Tail — verbatim):** newest assistant tool calls + fresh `<|message_tool|>` outputs with automatic `tool_call_id -> tool_name` resolution matching `Inkling-2-Mini`'s exact GGUF `tokenizer.chat_template`.
+2. **Real-Time Chunked SSE Streaming + Bit-Exact Native Token-ID Parser + Disconnect Abort:**
+   - Streams `Transfer-Encoding: chunked` OpenAI SSE immediately (initial role delta in `~18 ms`, first live thinking token in `~186 ms`), preventing IDE 60 s stream-stale watchdogs during deep `xhigh` thinking.
+   - Splits `Inkling-2-Mini`'s native control token IDs (`<|content_thinking|>=200008`, `<|content_text|>=200004`, `<|content_invoke_tool_json|>`, `<|content_model_end_sampling|>=200006`) cleanly into `reasoning_content`, `content`, and OpenAI `tool_calls`.
+   - Closing/cancelling the client socket immediately aborts the upstream `llama-server` slot (`< 10 ms`), preventing orphaned GPU runs.
+3. **PHOTON Rolling-Thought Continuation (`1M` Single-Turn Output Ceiling):**
+   - When an uninterrupted thinking or code generation reaches `n_ctx` (`stop_type == "limit"`) without emitting EOS, `server.py` automatically compresses the earlier output onto the `81.38 MiB` GPU sidecar (keeping the last `3,072` generated tokens verbatim with exact control-mode framing) and resumes seamlessly inside the **same SSE stream** — verified across **4 continuous hops up to `96,000` tokens** (`2.95×` beyond `n_ctx=32,768`) in **`45.8 ms` total GPU compression** at flat **`15.16 GiB` VRAM**!
+4. **Empirical `temp=1.0` vs. Greedy Speculation Tuning (`bench_flappy3d_v2.py`):**
+   - On greedy/code-copy tasks, `ngram-mod(m=128) -> DSpark(n=7, p_min=0.0)` hits `290–527 tok/s`. At creative `temp=1.0, top_p=1.0`, `n=7, p_min=0.0` over-drafts (`16–18%` acc, `79.9 tok/s`). Tightening to **`--spec-n-max 4 --spec-p-min 0.75`** restores full `temp=1.0` speed (`90.1–100.6 tok/s`, faster than baseline while keeping `ngram-mod` copy bursts active!):
+
+| Run (`Inkling-2-Mini IQ3_S`, `temp=1.0`, `seed=42`, `n_ctx=32,768`) | Effort | Wall-Clock | Output Tok | Decode Speed | Roll Hops | Peak VRAM | Offline 3D HTML (`node --check`) |
+|---|---|---:|---:|---:|---:|---:|---|
+| **PHOTON v3 Apogee** (`n=4, p_min=0.75`) | `medium (0.7)` | **`138.77 s`** | `12,480` | `90.1 tok/s` | `1` | `15.00 GiB` | **PASS** (`746` L / `25.7 KB`, 0 JS errors) |
+| **PHOTON Option #2 Forced 4K Roll** | `medium (0.7)` | **`124.80 s`** | `11,001` | **`91.4 tok/s`** | **`3`** (`10.9 ms` comp @ Hop 3) | `15.02 GiB` | Complete (`663` L / `22.8 KB`, 1 typo) |
+| **Baseline Plain GGUF** *(No PHOTON, No Spec)* | `medium (0.7)` | `160.13 s` | `14,681` | `91.8 tok/s` | `1` | `14.39 GiB` | Complete (`752` L / `26.4 KB`, 1 typo) |
+| **PHOTON Option #2 Rolling (`1M` ceiling)** | `xhigh (0.99)` | `1,131.43 s` *(96K cap)* | **`96,000`** | `85.5 tok/s` (`94.6` post-Hop 4) | **`4`** (`45.8 ms` total comp) | **`15.16 GiB`** *(flat!)* | Rolled `2.95×` past 32K (stayed in thinking) |
+| **Baseline Plain GGUF** *(No PHOTON, No Spec)* | `xhigh (0.99)` | `382.99 s` *(hit 32K wall)* | `32,525` | `85.0 tok/s` | `1` | `14.35 GiB` | **Truncated at 32K** (`0 B` HTML) |
 
 ---
 

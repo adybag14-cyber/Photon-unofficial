@@ -120,12 +120,35 @@ text_mr, m_mr = eng.generate_stratified_mapreduce(global_audit_prompt, n_strata=
 
 ---
 
+## Live OpenAI / Hermes Streaming Server (`photon/server.py`)
+
+This repo includes a drop-in **OpenAI-compatible live-streaming HTTP server + Web Chat UI** (`photon/server.py`) for **Hermes**, **Cline**, **Cursor**, and the **OpenAI SDK**:
+
+```bash
+python photon/server.py \
+  --model /path/to/Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf \
+  --sidecar weights/inkling2_mini.photon.gguf \
+  --host 127.0.0.1 --port 8088 \
+  --n-ctx 49152 --direct-threshold 20480 --budget 12288 \
+  --max-output-ceiling 1048576 \
+  --spec-type auto --spec-n-max 4 --spec-p-min 0.75 \
+  --default-temp 1.0 --default-effort 0.99
+```
+
+- **Endpoints:** Web UI `http://127.0.0.1:8088/` · OpenAI/Hermes API `http://127.0.0.1:8088/v1` (Model ID `photon-v3-apogee-inkling-2-mini-iq3s`) · `/v1/models`, `/props`, `/health` (advertise `context_length: 1048576`).
+- **3-Zone `PHOTON-AGENT` Memory:** Sessions $\le 20,480$ tokens run **100% lossless direct** with prefix KV reuse (`78–252 ms` prefill on `14.4K`-token Hermes tool turns). Above `20,480` tokens (up to `100M`), `server.py` pins `tool_declare` + system + goal at the prefix and the newest assistant/tool turns verbatim at the tail (with `tool_call_id` resolution) while indexing older turns in the `81.38 MiB INT4` GPU sidecar — preventing agentic tool-loop amnesia.
+- **True Chunked SSE + Exact Token-ID Splitting + Instant Disconnect Abort:** Streams `reasoning_content`, `content`, and OpenAI `tool_calls` live (`~18 ms` headers, `~186 ms` to first thinking token) using `Inkling-2-Mini`'s exact control token IDs, and aborts upstream GPU slots in `< 10 ms` on client disconnect.
+- **PHOTON Rolling-Thought Continuation (`1M` Single-Turn Output Ceiling):** When continuous thinking or code generation reaches `n_ctx`, `server.py` compresses earlier thought onto the `81.38 MiB` GPU sidecar while pinning the last `3,072` tokens verbatim and resuming seamlessly in the same SSE stream — verified up to **`96,000` continuous tokens (`4` hops, `45.8 ms` total GPU compress)** at flat **`15.16 GiB` VRAM** (`benchmarks/flappy3d_wallclock_v2_results.json`).
+- **`temp=1.0` Speculation Tuning:** Use `--spec-n-max 4 --spec-p-min 0.75` for creative `temp=1.0` sessions (`90.1–100.6 tok/s`, avoiding the `79.9 tok/s` over-drafting dip of `n=7, p_min=0.0` at `temp=1.0`; use `n=7, p_min=0.0` for greedy/code-copy `290–527 tok/s`).
+
+---
+
 ## Repository Contents
 
 - `inkling2_mini.photon.gguf` — Trained `84.55 MiB` FP32 PHOTON sidecar GGUF
 - `paper/PHOTON_Unofficial_Paper.md` & `paper/PHOTON_Unofficial_Paper.tex` — Full v3 Apogee research paper
 - `figures/fig1..fig10_*.png` — All 10 publication-grade 300 DPI figures
-- `benchmarks/*.json` — Complete raw verified RTX 4090 telemetry logs (all 17 JSON suites covering 64K–100M scaling, 504 tok/s cascades, AST code-block snapping, multi-user `np=4/8`, v3/v4 Tensor-Core Triton TurboQuant roofline, Stratified L2 Map-Reduce, live 1.57M `llama.cpp` repo, INT4 sidecar, and Track A `752M` FP8/Triton BF16 training)
+- `benchmarks/*.json` — Complete raw verified RTX 4090 telemetry logs (all 18 JSON suites covering 64K–100M scaling, 504 tok/s cascades, AST code-block snapping, multi-user `np=4/8`, v3/v4 Tensor-Core Triton TurboQuant roofline, Stratified L2 Map-Reduce, live 1.57M `llama.cpp` repo, INT4 sidecar, Track A `752M` FP8/Triton BF16 training, and `temp=1.0` wall-clock Rolling-Thought continuation)
 
 ---
 

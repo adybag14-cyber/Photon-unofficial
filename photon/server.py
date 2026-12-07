@@ -1,0 +1,2032 @@
+"""PHOTON v3 Apogee OpenAI-Compatible Live Streaming API + Interactive Web Chat Server.
+
+Serves `Inkling-2-Mini-GSQ-RCO-IQ3_S` (99.2% retention) powered by:
+  - 81.38 MiB INT4 Folded PHOTON L=2 GPU Sidecar
+  - Native C++ `ngram-mod(match=16, m=128) -> DSpark-Q4_0(198 MiB)` Hybrid Speculative Cascade
+    (default `n_max=4, p_min=0.75` tuned for `temp=1.0` creative thinking; `n_max=7, p_min=0.0` for greedy 504+ tok/s)
+  - True Real-Time Chunked SSE Streaming (`Transfer-Encoding: chunked`) + instant client-disconnect GPU abort
+  - Default `temperature = 1.0` & `Thinking effort level: 0.99` (`xhigh`) with PHOTON Rolling-Thought Continuation
+    up to `1,048,576` (1M) continuous output tokens at fixed GPU KV VRAM!
+  - Native `Inkling-2-Mini` bit-exact token-ID parser separating `<|content_thinking|>` -> `reasoning_content`,
+    `<|content_text|>` -> `content`, and `<|content_invoke_tool_json|>` -> OpenAI `tool_calls`
+  - 3-Zone `PHOTON-AGENT` Memory (Pinned Prefix `tool_declare`/system/goal + GPU Long-Term Archive + Pinned Recent
+    Assistant/Tool Working Tail with `tool_call_id` resolution) — full Hermes / Cline / Cursor compatibility!
+  - Automatic GPU Hierarchy Session Caching (0.0 ms re-compress on multi-turn follow-ups!)
+  - Language-Agnostic AST / Code-Block Boundary Span Snapping (`snap_code_blocks=True`)
+  - 1-Hop, 2-Hop Agentic Multi-Hop, and Stratified L2 Map-Reduce modes
+  - Auto-switch to Ultra-Compact FP16+INT32 streaming (> 2M tokens up to 100M+ tokens!)
+
+Endpoints on http://127.0.0.1:<port>:
+  - GET  /                       -> Built-in interactive PHOTON v3 Apogee Live-Streaming Web Chat & Telemetry UI
+  - GET  /health                 -> Server & GPU VRAM / rolling-ceiling status JSON
+  - GET  /v1/models              -> OpenAI-compatible model list (reports 1,048,576 context)
+  - GET  /props, /v1/props       -> llama.cpp-compatible server properties
+  - POST /v1/chat/completions    -> OpenAI-compatible chat completions (stream=true live SSE & stream=false JSON)
+  - POST /v1/completions         -> OpenAI-compatible raw completions
+"""
+
+from __future__ import annotations
+
+import argparse
+import gc
+import hashlib
+import http.client
+import json
+import os
+import re
+import sys
+import threading
+import time
+import traceback
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, Dict, List, Optional, Tuple
+
+os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
+
+import numpy as np
+import torch
+
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
+
+from photon.speculative import PhotonHierarchyCache, PhotonSpeculativeEngine, SpecPhotonMetrics
+
+DEFAULT_BASE_MODEL = os.environ.get(
+    "PHOTON_BASE_MODEL",
+    os.path.join(ROOT_DIR, "weights", "Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf"),
+)
+DEFAULT_SIDECAR = os.environ.get(
+    "PHOTON_SIDECAR",
+    os.path.join(ROOT_DIR, "weights", "inkling2_mini.photon.gguf"),
+)
+DEFAULT_DRAFT = os.environ.get(
+    "PHOTON_DRAFT_MODEL",
+    os.path.join(ROOT_DIR, "weights", "drafts", "dspark-Inkling-2-Mini-Q4_0.gguf"),
+)
+DEFAULT_LLAMA_BIN_DIR = os.environ.get("PHOTON_LLAMA_BIN_DIR")
+MODEL_ID = "photon-v3-apogee-inkling-2-mini-iq3s"
+
+EFFORT_MAP = {
+    "none": 0.0,
+    "minimal": 0.1,
+    "low": 0.2,
+    "medium": 0.7,
+    "high": 0.9,
+    "xhigh": 0.99,
+    "max": 0.99,
+    "unlimited": 0.99,
+}
+
+
+INDEX_HTML = r"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>PHOTON v3 Apogee — Inkling-2-Mini (26B)</title>
+<style>
+  :root {
+    --bg: #0b0f17; --panel: #131a26; --panel2: #1a2333; --border: #263248;
+    --text: #e5edf8; --muted: #8ea0ba; --accent: #10b981; --accent2: #3b82f6; --purple: #a78bfa;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+         background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100vh; }
+  header { padding: 12px 20px; background: var(--panel); border-bottom: 1px solid var(--border);
+           display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .badge { background: rgba(16,185,129,0.16); color: #34d399; border: 1px solid rgba(16,185,129,0.38);
+           padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: 0.3px; }
+  .title { font-weight: 700; font-size: 15px; }
+  .sub { font-size: 12px; color: var(--muted); }
+  .controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 12px; }
+  .controls label { display: flex; align-items: center; gap: 5px; color: var(--muted); }
+  .controls select, .controls input[type="number"] {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 7px; font-size: 12px;
+  }
+  .btn { background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+         border-radius: 6px; padding: 5px 10px; cursor: pointer; font-size: 12px; font-weight: 600; }
+  .btn:hover { border-color: var(--accent2); }
+  .btn-primary { background: var(--accent); color: #052e1e; border-color: var(--accent); }
+  .btn-primary:hover { filter: brightness(1.08); }
+  .btn-primary:disabled { opacity: 0.5; cursor: wait; }
+  .main { flex: 1; display: flex; min-height: 0; }
+  .sidebar { width: 320px; background: var(--panel); border-right: 1px solid var(--border);
+             padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .sidebar h3 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted); }
+  .sidebar textarea { flex: 1; width: 100%; background: var(--bg); color: var(--text);
+                      border: 1px solid var(--border); border-radius: 8px; padding: 10px;
+                      font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11.5px; resize: none; }
+  .ctx-meta { font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; align-items: center; }
+  .chat-col { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #messages { flex: 1; overflow-y: auto; padding: 18px 22px; display: flex; flex-direction: column; gap: 14px; }
+  .msg { max-width: 920px; padding: 12px 15px; border-radius: 12px; line-height: 1.55; white-space: pre-wrap;
+         word-break: break-word; font-size: 14px; }
+  .msg.user { align-self: flex-end; background: #1d3254; border: 1px solid #2c4a7c; }
+  .msg.assistant { align-self: flex-start; background: var(--panel); border: 1px solid var(--border); width: 100%; }
+  details.thought { margin-bottom: 10px; background: #0f1522; border: 1px solid #243047; border-radius: 8px; padding: 8px 10px; }
+  details.thought summary { cursor: pointer; font-size: 12px; font-weight: 600; color: #c4b5fd; }
+  details.thought pre { margin: 8px 0 0 0; white-space: pre-wrap; word-break: break-word; font-size: 12.5px; color: #a5b4cf; font-family: inherit; }
+  .metrics { margin-top: 9px; padding-top: 7px; border-top: 1px dashed var(--border);
+             display: flex; flex-wrap: wrap; gap: 8px; font-size: 11px; color: var(--muted);
+             font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+  .pill { background: var(--panel2); padding: 2px 7px; border-radius: 5px; border: 1px solid var(--border); }
+  .pill.fast { color: #34d399; border-color: rgba(16,185,129,0.35); }
+  .pill.blue { color: #60a5fa; border-color: rgba(59,130,246,0.35); }
+  .pill.purple { color: #c4b5fd; border-color: rgba(167,139,250,0.35); }
+  .composer { padding: 12px 18px; background: var(--panel); border-top: 1px solid var(--border);
+              display: flex; gap: 10px; align-items: flex-end; }
+  .composer textarea { flex: 1; min-height: 46px; max-height: 160px; background: var(--bg); color: var(--text);
+                       border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px;
+                       font-family: inherit; font-size: 14px; resize: vertical; }
+  @media (max-width: 860px) { .sidebar { display: none; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span class="badge">PHOTON v3 APOGEE</span>
+    <div>
+      <div class="title">Inkling-2-Mini 26B (IQ3_S 99.2% Ret.) + Ngram(128)&rarr;DSpark-Q4_0</div>
+      <div class="sub" id="statusLine">Connecting to RTX 4090 engine...</div>
+    </div>
+  </div>
+  <div class="controls">
+    <label>Mode
+      <select id="mode">
+        <option value="auto" selected>Auto / 1-Hop + AST</option>
+        <option value="multihop">2-Hop Multi-Hop</option>
+        <option value="mapreduce">Stratified Map-Reduce</option>
+      </select>
+    </label>
+    <label><input type="checkbox" id="astSnap" checked /> AST Snap</label>
+    <label>Thinking
+      <select id="effort">
+        <option value="0.99" selected>0.99 (Unlimited / Max)</option>
+        <option value="0.9">0.9 (High)</option>
+        <option value="0.7">0.7 (Medium)</option>
+        <option value="0.2">0.2 (Low)</option>
+        <option value="0">0 (Off / Fast)</option>
+      </select>
+    </label>
+    <label>Max Tok (0=Unlim) <input type="number" id="maxTok" value="0" min="0" max="28672" style="width:74px" /></label>
+    <label>Temp <input type="number" id="temp" value="1.0" min="0" max="2.0" step="0.1" style="width:54px" /></label>
+    <button class="btn" onclick="clearChat()">Clear</button>
+  </div>
+</header>
+
+<div class="main">
+  <aside class="sidebar">
+    <h3>Long Context / Codebase Buffer</h3>
+    <div class="sub">Paste or drop any huge document/codebase here. PHOTON compresses it once onto GPU and reuses the cache (0 ms ingest!) across follow-up questions.</div>
+    <input type="file" id="fileInput" style="font-size:11px; color:var(--muted)" />
+    <textarea id="docBox" placeholder="Optional: paste 10K - 10M+ characters of docs, logs, or code here..."></textarea>
+    <div class="ctx-meta">
+      <span id="docChars">0 chars (~0 tok)</span>
+      <button class="btn" onclick="document.getElementById('docBox').value=''; updateDocMeta();">Clear Doc</button>
+    </div>
+  </aside>
+
+  <section class="chat-col">
+    <div id="messages">
+      <div class="msg assistant">Ready on RTX 4090! Live token-by-token streaming enabled. Default Temp = 1.0, Thinking = 0.99 (PHOTON Rolling-Thought Continuation up to 1M output tokens!). Ask anything directly or attach a long document on the left.</div>
+    </div>
+    <div class="composer">
+      <textarea id="prompt" placeholder="Ask Inkling-2-Mini (Enter to send, Shift+Enter for newline)..."></textarea>
+      <button class="btn btn-primary" id="sendBtn" onclick="send()">Send</button>
+    </div>
+  </section>
+</div>
+
+<script>
+const history = [];
+const docBox = document.getElementById('docBox');
+const promptEl = document.getElementById('prompt');
+const msgsEl = document.getElementById('messages');
+const sendBtn = document.getElementById('sendBtn');
+
+function updateDocMeta() {
+  const n = docBox.value.length;
+  document.getElementById('docChars').textContent = n.toLocaleString() + ' chars (~' + Math.round(n/3.6).toLocaleString() + ' tok)';
+}
+docBox.addEventListener('input', updateDocMeta);
+document.getElementById('fileInput').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  docBox.value = await f.text();
+  updateDocMeta();
+});
+
+promptEl.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+});
+
+function clearChat() {
+  history.length = 0;
+  msgsEl.innerHTML = '';
+}
+
+function appendMsg(role, text, m, reasoning) {
+  const div = document.createElement('div');
+  div.className = 'msg ' + role;
+  if (reasoning && reasoning.trim().length > 0) {
+    const det = document.createElement('details');
+    det.className = 'thought';
+    const sum = document.createElement('summary');
+    sum.textContent = 'Thinking (' + reasoning.length.toLocaleString() + ' chars)';
+    const pre = document.createElement('pre');
+    pre.textContent = reasoning;
+    det.appendChild(sum);
+    det.appendChild(pre);
+    div.appendChild(det);
+  }
+  const body = document.createElement('div');
+  body.textContent = text;
+  div.appendChild(body);
+  if (m) {
+    const bar = document.createElement('div');
+    bar.className = 'metrics';
+    const path = m.used_direct_path ? 'Direct' : (m.cache_hit ? 'PHOTON Cached' : 'PHOTON Cold');
+    const items = [
+      ['fast', (m.decode_tok_s || 0).toFixed(1) + ' tok/s decode'],
+      ['blue', 'TTFT ' + (m.total_prefill_ms || 0).toFixed(0) + ' ms (' + ((m.effective_prefill_tok_s||0)/1000).toFixed(1) + 'K eff/s)'],
+      ['purple', (m.raw_input_tokens||0).toLocaleString() + ' -> ' + (m.reconstructed_tokens||0).toLocaleString() + ' tok (' + path + ')'],
+      ['', 'Out ' + (m.output_tokens||0) + ' tok | Acc ' + ((m.acceptance_rate||0)*100).toFixed(1) + '% | E2E ' + ((m.total_ms||0)/1000).toFixed(2) + 's']
+    ];
+    for (const [cls, label] of items) {
+      const sp = document.createElement('span');
+      sp.className = 'pill ' + cls;
+      sp.textContent = label;
+      bar.appendChild(sp);
+    }
+    div.appendChild(bar);
+  }
+  msgsEl.appendChild(div);
+  msgsEl.scrollTop = msgsEl.scrollHeight;
+  return div;
+}
+
+async function send() {
+  const q = promptEl.value.trim();
+  if (!q || sendBtn.disabled) return;
+  promptEl.value = '';
+  sendBtn.disabled = true;
+  appendMsg('user', q);
+
+  const doc = docBox.value;
+  const userContent = doc.trim().length > 0 ? (doc + '\n\n' + q) : q;
+  const messages = [];
+  if (doc.trim().length === 0) {
+    for (const h of history) messages.push(h);
+  }
+  messages.push({ role: 'user', content: userContent });
+
+  const maxTokVal = parseInt(document.getElementById('maxTok').value, 10);
+  const div = document.createElement('div');
+  div.className = 'msg assistant';
+  const det = document.createElement('details');
+  det.className = 'thought';
+  det.style.display = 'none';
+  const sum = document.createElement('summary');
+  sum.textContent = 'Thinking (streaming...)';
+  const pre = document.createElement('pre');
+  det.appendChild(sum);
+  det.appendChild(pre);
+  const bodyEl = document.createElement('div');
+  bodyEl.textContent = 'Prefilling on RTX 4090...';
+  div.appendChild(det);
+  div.appendChild(bodyEl);
+  msgsEl.appendChild(div);
+  msgsEl.scrollTop = msgsEl.scrollHeight;
+
+  let reasoning = '';
+  let reply = '';
+  let finalMetrics = null;
+  let startedBody = false;
+
+  try {
+    const payload = {
+      model: 'photon-v3-apogee-inkling-2-mini-iq3s',
+      messages,
+      stream: true,
+      temperature: parseFloat(document.getElementById('temp').value),
+      photon_mode: document.getElementById('mode').value,
+      snap_code_blocks: document.getElementById('astSnap').checked,
+      thinking_effort: parseFloat(document.getElementById('effort').value),
+    };
+    if (maxTokVal > 0) payload.max_tokens = maxTokVal;
+    const res = await fetch('/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      bodyEl.textContent = 'Error: ' + await res.text();
+    } else {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split('\n');
+        buf = lines.pop() || '';
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) continue;
+          const d = line.slice(5).trim();
+          if (!d || d === '[DONE]') continue;
+          try {
+            const ev = JSON.parse(d);
+            if (ev.photon_metrics) finalMetrics = ev.photon_metrics;
+            const delta = ev.choices && ev.choices[0] && ev.choices[0].delta;
+            if (!delta) continue;
+            if (delta.reasoning_content) {
+              reasoning += delta.reasoning_content;
+              det.style.display = 'block';
+              sum.textContent = 'Thinking (' + reasoning.length.toLocaleString() + ' chars)';
+              pre.textContent = reasoning;
+              if (!startedBody) bodyEl.textContent = 'Thinking...';
+            }
+            if (delta.content) {
+              if (!startedBody) { startedBody = true; bodyEl.textContent = ''; }
+              reply += delta.content;
+              bodyEl.textContent = reply;
+            }
+            msgsEl.scrollTop = msgsEl.scrollHeight;
+          } catch (_) {}
+        }
+      }
+      if (!startedBody && !reply) bodyEl.textContent = '';
+      if (finalMetrics) {
+        const bar = document.createElement('div');
+        bar.className = 'metrics';
+        const m = finalMetrics;
+        const path = m.used_direct_path ? 'Direct' : (m.cache_hit ? 'PHOTON Cached' : 'PHOTON Cold');
+        const hopsTag = (m.roll_hops && m.roll_hops > 1) ? (' | Roll ' + m.roll_hops + 'x') : '';
+        const items = [
+          ['fast', (m.decode_tok_s || 0).toFixed(1) + ' tok/s decode'],
+          ['blue', 'TTFT ' + (m.total_prefill_ms || 0).toFixed(0) + ' ms (' + ((m.effective_prefill_tok_s||0)/1000).toFixed(1) + 'K eff/s)'],
+          ['purple', (m.raw_input_tokens||0).toLocaleString() + ' -> ' + (m.reconstructed_tokens||0).toLocaleString() + ' tok (' + path + hopsTag + ')'],
+          ['', 'Out ' + (m.output_tokens||0) + ' tok | Acc ' + ((m.acceptance_rate||0)*100).toFixed(1) + '% | E2E ' + ((m.total_ms||0)/1000).toFixed(2) + 's']
+        ];
+        for (const [cls, label] of items) {
+          const sp = document.createElement('span');
+          sp.className = 'pill ' + cls;
+          sp.textContent = label;
+          bar.appendChild(sp);
+        }
+        div.appendChild(bar);
+      }
+      if (doc.trim().length === 0) {
+        history.push({ role: 'user', content: q });
+        history.push({ role: 'assistant', content: reply });
+      }
+    }
+  } catch (err) {
+    bodyEl.textContent = 'Network error: ' + err;
+  } finally {
+    sendBtn.disabled = false;
+    promptEl.focus();
+  }
+}
+
+fetch('/health').then(r => r.json()).then(d => {
+  document.getElementById('statusLine').textContent =
+    'ONLINE | Base: ' + d.base_model + ' | Sidecar: ' + d.sidecar_vram_mib + ' MiB (INT4) | Fixed KV: ' + d.cuda_kv_mib + ' MiB | n_ctx=' + d.n_ctx + ' | Rolling Out: ' + (d.rolling_output_ceiling || 1048576).toLocaleString() + ' tok';
+}).catch(() => {
+  document.getElementById('statusLine').textContent = 'Health check failed';
+});
+</script>
+</body>
+</html>
+"""
+
+
+def parse_inkling_response(raw: str, started_with_thinking: bool) -> Tuple[str, str, List[Dict[str, Any]]]:
+    """Parse native Inkling-2-Mini special-token output into (content, reasoning_content, tool_calls)."""
+    text = raw
+    if started_with_thinking and not text.lstrip().startswith("<|content_thinking|>"):
+        text = "<|content_thinking|>" + text
+
+    reasoning_parts: List[str] = []
+    content_parts: List[str] = []
+    tool_calls: List[Dict[str, Any]] = []
+
+    # Strip trailing sampling stop marker if present
+    text = text.replace("<|content_model_end_sampling|>", "")
+
+    # Extract <|content_thinking|>...<|end_message|>
+    for m in re.finditer(r"<\|content_thinking\|>(.*?)(?:<\|end_message\|>|$)", text, re.S):
+        chunk = m.group(1).strip()
+        if chunk:
+            reasoning_parts.append(chunk)
+
+    # Extract <|content_text|>...<|end_message|>
+    for m in re.finditer(r"<\|content_text\|>(.*?)(?:<\|end_message\|>|$)", text, re.S):
+        chunk = m.group(1)
+        if chunk:
+            content_parts.append(chunk)
+
+    # Extract <|content_invoke_tool_json|>{"name":...,"args":...}<|end_message|>
+    for m in re.finditer(r"<\|content_invoke_tool_json\|>(.*?)(?:<\|end_message\|>|$)", text, re.S):
+        jtxt = m.group(1).strip()
+        try:
+            obj = json.loads(jtxt)
+            fname = str(obj.get("name", ""))
+            fargs = obj.get("args", obj.get("arguments", {}))
+            if fname:
+                tool_calls.append({
+                    "id": f"call_{uuid.uuid4().hex[:10]}",
+                    "type": "function",
+                    "function": {
+                        "name": fname,
+                        "arguments": json.dumps(fargs) if not isinstance(fargs, str) else fargs,
+                    },
+                })
+        except Exception:
+            pass
+
+    reasoning = "\n\n".join(reasoning_parts).strip()
+    content = "".join(content_parts).strip()
+
+    # Fallback if model emitted plain text without tags (e.g., effort=0 started at <|content_text|>)
+    if not content and not reasoning and not tool_calls:
+        cleaned = re.sub(r"<\|[^|]+\|>", "", raw).strip()
+        content = cleaned
+
+    return content, reasoning, tool_calls
+
+
+class _ClientDisconnected(Exception):
+    """Raised when a streaming HTTP client closes the connection mid-generation."""
+    pass
+
+
+class PhotonApogeeServerState:
+    def __init__(
+        self,
+        eng: PhotonSpeculativeEngine,
+        base_model_name: str,
+        default_temperature: float = 1.0,
+        default_thinking_effort: float = 0.99,
+        max_output_ceiling: int = 1_048_576,
+    ) -> None:
+        self.eng = eng
+        self.base_model_name = base_model_name
+        self.default_temperature = default_temperature
+        self.default_thinking_effort = default_thinking_effort
+        self.max_output_ceiling = int(max_output_ceiling)
+        self.lock = threading.Lock()
+        self._cached_body_hash: Optional[str] = None
+        self._cached_hierarchy: Optional[PhotonHierarchyCache] = None
+        self._cached_is_ultra: bool = False
+        self.requests_served: int = 0
+
+        def _tok1(s: str) -> int:
+            ids = eng.tokenize(s, add_special=False, parse_special=True)
+            return int(ids[0]) if ids else -1
+
+        self.id_model = _tok1("<|message_model|>")
+        self.id_think = _tok1("<|content_thinking|>")
+        self.id_text = _tok1("<|content_text|>")
+        self.id_tool_json = _tok1("<|content_invoke_tool_json|>")
+        self.id_end_msg = _tok1("<|end_message|>")
+        self.id_end_samp = _tok1("<|content_model_end_sampling|>")
+
+    def parse_inkling_tokens(
+        self, out_tokens: List[int], raw_fallback: str, started_with_thinking: bool
+    ) -> Tuple[str, str, List[Dict[str, Any]]]:
+        """Bit-exact token-ID parser separating <|content_thinking|>, <|content_text|>, and <|content_invoke_tool_json|>."""
+        if not out_tokens:
+            return parse_inkling_response(raw_fallback, started_with_thinking=started_with_thinking)
+
+        mode = "thinking" if started_with_thinking else "text"
+        cur: List[int] = []
+        hdr_toks: List[int] = []
+        r_segs: List[List[int]] = []
+        c_segs: List[List[int]] = []
+        t_segs: List[Tuple[str, List[int]]] = []
+        cur_tool_hdr = ""
+
+        def _flush() -> None:
+            nonlocal cur, cur_tool_hdr
+            if not cur:
+                return
+            if mode == "thinking":
+                r_segs.append(cur)
+            elif mode == "text":
+                c_segs.append(cur)
+            elif mode == "tool":
+                t_segs.append((cur_tool_hdr, cur))
+            cur = []
+
+        for tid in out_tokens:
+            if tid == self.id_model:
+                _flush()
+                mode = "header"
+                hdr_toks = []
+            elif tid == self.id_think:
+                _flush()
+                mode = "thinking"
+                hdr_toks = []
+            elif tid == self.id_text:
+                _flush()
+                mode = "text"
+                hdr_toks = []
+            elif tid == self.id_tool_json:
+                _flush()
+                cur_tool_hdr = self.eng.detokenize(hdr_toks).strip() if hdr_toks else ""
+                hdr_toks = []
+                mode = "tool"
+            elif tid in (self.id_end_msg, self.id_end_samp):
+                _flush()
+                mode = "idle"
+                hdr_toks = []
+            elif mode == "header":
+                hdr_toks.append(int(tid))
+            elif mode != "idle":
+                cur.append(int(tid))
+        _flush()
+
+        reasoning = "\n\n".join(self.eng.detokenize(s).strip() for s in r_segs if s).strip()
+        content = "".join(self.eng.detokenize(s) for s in c_segs if s).strip()
+        tool_calls: List[Dict[str, Any]] = []
+        for hdr_name, seg in t_segs:
+            jtxt = self.eng.detokenize(seg).strip()
+            try:
+                obj = json.loads(jtxt)
+                fname = str(obj.get("name") or hdr_name or "").strip()
+                fargs = obj.get("args", obj.get("arguments", {}))
+                if fname:
+                    tool_calls.append({
+                        "id": f"call_{uuid.uuid4().hex[:10]}",
+                        "type": "function",
+                        "function": {
+                            "name": fname,
+                            "arguments": json.dumps(fargs) if not isinstance(fargs, str) else fargs,
+                        },
+                    })
+            except Exception:
+                pass
+        if not content and not reasoning and not tool_calls:
+            content = raw_fallback.strip()
+        return content, reasoning, tool_calls
+
+    @staticmethod
+    def _extract_text(content: Any) -> str:
+        if content is None:
+            return ""
+        if isinstance(content, list):
+            parts = []
+            for p in content:
+                if isinstance(p, str):
+                    parts.append(p)
+                elif isinstance(p, dict):
+                    parts.append(str(p.get("text", "")))
+            return "\n".join(parts)
+        return str(content)
+
+    @staticmethod
+    def _build_tool_id_map(messages: List[Dict]) -> Dict[str, str]:
+        id_map: Dict[str, str] = {}
+        for m in messages:
+            if str(m.get("role", "")).lower() in ("assistant", "model"):
+                for tc in m.get("tool_calls") or []:
+                    if isinstance(tc, dict):
+                        tid = tc.get("id")
+                        fn = tc.get("function") or {}
+                        fname = fn.get("name") if isinstance(fn, dict) else None
+                        if tid and fname:
+                            id_map[str(tid)] = str(fname)
+        return id_map
+
+    @staticmethod
+    def _format_tool_declare(tools: Optional[List[Dict]]) -> str:
+        if not tools:
+            return ""
+        specs = []
+        for t in tools:
+            fn = t.get("function", t) if isinstance(t, dict) else {}
+            if not isinstance(fn, dict) or not fn.get("name"):
+                continue
+            specs.append({
+                "description": fn.get("description") or "",
+                "name": fn["name"],
+                "parameters": fn.get("parameters") or {},
+                "type": t.get("type") or "function",
+            })
+        if not specs:
+            return ""
+        return (
+            "<|message_system|>tool_declare<|content_xml|>"
+            + json.dumps(specs, sort_keys=True, separators=(",", ":"))
+            + "<|end_message|>"
+        )
+
+    @classmethod
+    def _format_single_message(cls, msg: Dict, tc_id_map: Dict[str, str]) -> str:
+        role = str(msg.get("role", "user")).lower()
+        content = cls._extract_text(msg.get("content"))
+
+        if role == "system":
+            return f"<|message_system|><|content_text|>{content}<|end_message|>" if content else ""
+
+        if role in ("assistant", "model"):
+            aname = str(msg.get("name") or "")
+            rtok = f"<|message_model|>{aname}"
+            parts: List[str] = []
+            rc = msg.get("reasoning_content")
+            if rc:
+                parts.append(f"{rtok}<|content_thinking|>{rc}<|end_message|>")
+            tool_calls = msg.get("tool_calls") or []
+            if content or not (tool_calls or rc):
+                parts.append(f"{rtok}<|content_text|>{content}<|end_message|>")
+            for tc in tool_calls:
+                fn = tc.get("function", {}) if isinstance(tc, dict) else {}
+                fname = str(fn.get("name", ""))
+                fargs = fn.get("arguments", {})
+                if isinstance(fargs, str):
+                    try:
+                        fargs = json.loads(fargs)
+                    except Exception:
+                        fargs = {}
+                if not isinstance(fargs, dict):
+                    fargs = {}
+                if fname:
+                    # Match official GGUF template exact key ordering (name, args with sorted keys)
+                    sorted_args = {k: fargs[k] for k in sorted(fargs.keys())}
+                    payload_tc = (
+                        '{"name":'
+                        + json.dumps(fname, separators=(",", ":"))
+                        + ',"args":'
+                        + json.dumps(sorted_args, separators=(",", ":"))
+                        + "}"
+                    )
+                    parts.append(f"<|message_model|>{fname}<|content_invoke_tool_json|>{payload_tc}<|end_message|>")
+            parts.append("<|content_model_end_sampling|>")
+            return "".join(parts)
+
+        if role == "tool":
+            tname = str(msg.get("name") or "")
+            if not tname and msg.get("tool_call_id"):
+                tname = tc_id_map.get(str(msg.get("tool_call_id")), "")
+            return f"<|message_tool|>{tname}<|content_text|>{content}<|end_message|>"
+
+        return f"<|message_user|><|content_text|>{content}<|end_message|>"
+
+    @classmethod
+    def _format_plain_archive_message(cls, msg: Dict, tc_id_map: Dict[str, str]) -> str:
+        """Render an older message into clean control-token-free transcript text for PHOTON GPU archive."""
+        role = str(msg.get("role", "user")).lower()
+        content = cls._extract_text(msg.get("content"))
+        # Strip any literal Inkling special tokens so span-slicing never breaks chat framing
+        content = re.sub(r"<\|[^|]+\|>", "", content).strip()
+
+        if role == "system":
+            return f"[SYSTEM]\n{content}\n" if content else ""
+        if role in ("assistant", "model"):
+            lines = ["[ASSISTANT]"]
+            if content:
+                lines.append(content)
+            for tc in msg.get("tool_calls") or []:
+                fn = tc.get("function", {}) if isinstance(tc, dict) else {}
+                fname = str(fn.get("name", ""))
+                fargs = fn.get("arguments", "")
+                if fname:
+                    lines.append(f"Called tool `{fname}` with args: {fargs}")
+            return "\n".join(lines) + "\n"
+        if role == "tool":
+            tname = str(msg.get("name") or "") or tc_id_map.get(str(msg.get("tool_call_id") or ""), "tool")
+            return f"[TOOL RESULT: {tname}]\n{content}\n"
+        return f"[USER]\n{content}\n"
+
+    def format_chat_prompt(
+        self,
+        messages: List[Dict],
+        thinking_effort: float = 0.99,
+        tools: Optional[List[Dict]] = None,
+    ) -> Tuple[str, bool]:
+        """Format OpenAI messages + tools into Inkling-2-Mini's EXACT native GGUF chat template."""
+        eff = max(0.0, min(0.99, float(thinking_effort)))
+        eff_str = "0" if eff == 0.0 else f"{eff:g}"
+        tc_id_map = self._build_tool_id_map(messages)
+        parts: List[str] = []
+
+        td = self._format_tool_declare(tools)
+        if td:
+            parts.append(td)
+
+        effort_emitted = False
+        for msg in messages:
+            role = str(msg.get("role", "user")).lower()
+            if not effort_emitted and role != "system":
+                parts.append(f"<|message_system|><|content_text|>Thinking effort level: {eff_str}<|end_message|>")
+                effort_emitted = True
+            rendered = self._format_single_message(msg, tc_id_map)
+            if rendered:
+                parts.append(rendered)
+
+        if not effort_emitted:
+            parts.append(f"<|message_system|><|content_text|>Thinking effort level: {eff_str}<|end_message|>")
+
+        if eff > 0.0:
+            parts.append("<|message_model|><|content_thinking|>")
+            return "".join(parts), True
+        else:
+            parts.append("<|message_model|><|content_text|>")
+            return "".join(parts), False
+
+    def _partition_agentic_chat(
+        self,
+        messages: List[Dict],
+        tools: Optional[List[Dict]],
+        thinking_effort: float,
+        started_with_thinking: bool,
+        budget: int,
+    ) -> Tuple[List[int], List[int], List[int], List[int]]:
+        """Message-aware 3-zone split for agentic sessions (Hermes/Cline/Cursor):
+          Zone 1 (Pinned Prefix): tool_declare + system rules + effort + initial user goal (VERBATIM)
+          Zone 2 (PHOTON Archive): older middle turns / giant file reads / overflow logs (GPU sidecar)
+          Zone 3 (Pinned Active Tail): most recent assistant/tool/user working turns (VERBATIM)
+        """
+        eff = max(0.0, min(0.99, float(thinking_effort)))
+        eff_str = "0" if eff == 0.0 else f"{eff:g}"
+        tc_id_map = self._build_tool_id_map(messages)
+
+        prefix_cap = max(1024, int(budget * 0.36))
+        tail_cap = max(1024, int(budget * 0.36))
+        archive_chunks: List[str] = []
+
+        # --- Zone 1: Pinned Prefix (tool_declare + system + effort) ---
+        td_str = self._format_tool_declare(tools)
+        effort_str = f"<|message_system|><|content_text|>Thinking effort level: {eff_str}<|end_message|>"
+        sys_msgs = [m for m in messages if str(m.get("role", "")).lower() == "system"]
+        non_sys = [m for m in messages if str(m.get("role", "")).lower() != "system"]
+
+        sys_text = "\n\n".join(
+            self._extract_text(m.get("content")).strip()
+            for m in sys_msgs
+            if self._extract_text(m.get("content")).strip()
+        )
+        base_prefix_toks = self.eng.tokenize(td_str + effort_str, add_special=True, parse_special=True)
+        sys_toks = self.eng.tokenize(sys_text, add_special=False, parse_special=False) if sys_text else []
+        avail_sys = max(256, prefix_cap - len(base_prefix_toks) - 128)
+        if len(sys_toks) <= avail_sys:
+            pinned_sys_str = f"<|message_system|><|content_text|>{sys_text}<|end_message|>" if sys_text else ""
+        else:
+            # Keep the start of system prompt verbatim and archive the rest in PHOTON memory
+            head_sys = self.eng.detokenize(sys_toks[:avail_sys])
+            overflow_sys = self.eng.detokenize(sys_toks[avail_sys:])
+            pinned_sys_str = f"<|message_system|><|content_text|>{head_sys}<|end_message|>"
+            clean_overflow = re.sub(r"<\|[^|]+\|>", "", overflow_sys)
+            archive_chunks.append(f"[SYSTEM RULES CONTINUATION]\n{clean_overflow}\n")
+
+        # Identify first user goal message (pinned in prefix if it falls outside the pinned tail)
+        first_user_idx: Optional[int] = None
+        for idx, m in enumerate(non_sys):
+            if str(m.get("role", "")).lower() == "user":
+                first_user_idx = idx
+                break
+
+        # --- Zone 3: Pinned Active Working Tail (walk backwards from newest turn!) ---
+        gen_open = "<|message_model|><|content_thinking|>" if started_with_thinking else "<|message_model|><|content_text|>"
+        tail_selected_rev: List[Tuple[int, str]] = []
+        tail_tok_used = 0
+        tail_start_idx = len(non_sys)
+
+        for idx in range(len(non_sys) - 1, -1, -1):
+            msg = non_sys[idx]
+            rendered = self._format_single_message(msg, tc_id_map)
+            rtoks = self.eng.tokenize(rendered, add_special=False, parse_special=True)
+            if tail_tok_used + len(rtoks) <= tail_cap:
+                tail_selected_rev.append((idx, rendered))
+                tail_tok_used += len(rtoks)
+                tail_start_idx = idx
+            else:
+                # Always preserve at least the latest turn (even if a single huge `cat` stdout > tail_cap!)
+                if not tail_selected_rev:
+                    role = str(msg.get("role", "user")).lower()
+                    raw_txt = self._extract_text(msg.get("content"))
+                    content_toks = self.eng.tokenize(raw_txt, add_special=False, parse_special=False)
+                    keep_head = min(512, tail_cap // 4)
+                    keep_tail = max(256, tail_cap - keep_head - 128)
+                    clipped_txt = (
+                        self.eng.detokenize(content_toks[:keep_head])
+                        + "\n... [middle of huge output indexed in PHOTON memory] ...\n"
+                        + self.eng.detokenize(content_toks[-keep_tail:])
+                    )
+                    clipped_msg = dict(msg)
+                    clipped_msg["content"] = clipped_txt
+                    tail_selected_rev.append((idx, self._format_single_message(clipped_msg, tc_id_map)))
+                    tail_start_idx = idx
+                    # Put the full huge output into PHOTON archive so every line is retrievable!
+                    archive_chunks.append(self._format_plain_archive_message(msg, tc_id_map))
+                break
+
+        tail_selected = list(reversed(tail_selected_rev))
+        tail_indices = {i for i, _ in tail_selected}
+
+        # Pin first user goal in prefix if it slid out of the working tail (so agent never loses top-level task!)
+        pinned_goal_str = ""
+        if first_user_idx is not None and first_user_idx not in tail_indices:
+            goal_txt = self._extract_text(non_sys[first_user_idx].get("content"))
+            goal_toks = self.eng.tokenize(goal_txt, add_special=False, parse_special=False)
+            if len(goal_toks) > 768:
+                goal_txt = self.eng.detokenize(goal_toks[:768]) + "\n... [see PHOTON memory for full prompt]"
+                archive_chunks.append(self._format_plain_archive_message(non_sys[first_user_idx], tc_id_map))
+            pinned_goal_str = f"<|message_user|><|content_text|>{goal_txt}<|end_message|>"
+
+        # --- Zone 2: Older Middle Turns -> Clean PHOTON Episodic Archive ---
+        for idx in range(0, tail_start_idx):
+            if idx == first_user_idx and pinned_goal_str:
+                continue
+            plain = self._format_plain_archive_message(non_sys[idx], tc_id_map)
+            if plain.strip():
+                archive_chunks.append(plain)
+
+        # Frame PHOTON recalled archive safely inside its own system message so control tags never break!
+        prefix_full_str = (
+            td_str
+            + pinned_sys_str
+            + effort_str
+            + pinned_goal_str
+            + "<|message_system|><|content_text|>[PHOTON Long-Term Memory — relevant excerpts from earlier turns:]\n"
+        )
+        suffix_full_str = "\n<|end_message|>" + "".join(s for _, s in tail_selected) + gen_open
+        archive_text = "\n".join(archive_chunks)
+
+        prefix_t = self.eng.tokenize(prefix_full_str, add_special=True, parse_special=True)
+        body_t = self.eng.tokenize(archive_text, add_special=False, parse_special=False) if archive_text.strip() else []
+        suffix_t = self.eng.tokenize(suffix_full_str, add_special=False, parse_special=True)
+
+        # Smart agentic query: combine latest user goal + newest assistant/tool output (errors, filenames, symbols!)
+        q_parts: List[str] = []
+        for m in reversed(non_sys):
+            if str(m.get("role", "")).lower() == "user":
+                u = self._extract_text(m.get("content")).strip()
+                if u:
+                    q_parts.append(u[:500])
+                break
+        if non_sys:
+            newest_txt = self._extract_text(non_sys[-1].get("content")).strip()
+            if newest_txt:
+                q_parts.append(newest_txt[-600:])
+            for tc in non_sys[-1].get("tool_calls") or []:
+                fn = tc.get("function") or {}
+                if isinstance(fn, dict) and fn.get("name"):
+                    q_parts.append(f"{fn.get('name')} {str(fn.get('arguments', ''))[:200]}")
+        q_src = "\n".join(q_parts).strip() or "current task state workspace files"
+        query_t = self.eng.tokenize(q_src, add_special=False, parse_special=False)[:160]
+        if not query_t:
+            query_t = suffix_t[-64:]
+
+        return prefix_t, body_t, suffix_t, query_t
+
+    def _stream_tokens_special(
+        self,
+        prompt_tokens: List[int],
+        max_new_tokens: int,
+        temp: float,
+        stop: List[str],
+        started_with_thinking: bool = True,
+        raw_completion: bool = False,
+        cache_prompt: bool = True,
+        on_event: Optional[Any] = None,
+        req_idx: int = 0,
+        initial_mode: Optional[str] = None,
+        initial_hdr_toks: Optional[List[int]] = None,
+        initial_tool_toks: Optional[List[int]] = None,
+        initial_tool_hdr: str = "",
+        tool_index_offset: int = 0,
+        seed: Optional[int] = None,
+        prior_decoded_cnt: int = 0,
+    ) -> Tuple[str, str, List[Dict[str, Any]], Dict, bool, List[int], Dict[str, Any]]:
+        """True token-by-token streaming against internal llama-server /completion.
+
+        Streams `reasoning_content`, `content`, and parsed `tool_calls` live via `on_event(kind, val)`.
+        Immediately closes upstream llama-server socket if the client disconnects, aborting GPU work!
+        Supports seamless multi-hop PHOTON Rolling-Thought Continuation up to 1M output tokens.
+        """
+        payload: Dict[str, Any] = {
+            "prompt": [int(t) for t in prompt_tokens],
+            "n_predict": int(max_new_tokens),
+            "temperature": float(temp),
+            "cache_prompt": bool(cache_prompt),
+            "return_tokens": True,
+            "stream": True,
+            "timings_per_token": False,
+            "stop": stop,
+        }
+        if temp <= 0.0:
+            payload["top_k"] = 1
+        if seed is not None:
+            payload["seed"] = int(seed)
+        body = json.dumps(payload).encode("utf-8")
+        conn = http.client.HTTPConnection("127.0.0.1", self.eng.port, timeout=600.0)
+
+        ctrl_ids = {
+            self.id_model,
+            self.id_think,
+            self.id_text,
+            self.id_tool_json,
+            self.id_end_msg,
+            self.id_end_samp,
+        }
+        if initial_mode is not None:
+            mode = initial_mode
+        else:
+            mode = "thinking" if (started_with_thinking and not raw_completion) else "text"
+        hdr_toks: List[int] = list(initial_hdr_toks) if initial_hdr_toks else []
+        tool_toks: List[int] = list(initial_tool_toks) if initial_tool_toks else []
+        cur_tool_hdr = initial_tool_hdr
+        reasoning_parts: List[str] = []
+        content_parts: List[str] = []
+        tool_calls: List[Dict[str, Any]] = []
+        emitted_tokens: List[int] = []
+        final_ev: Dict[str, Any] = {}
+        aborted = False
+        decoded_cnt = 0
+        next_log_at = ((prior_decoded_cnt // 2000) + 1) * 2000
+        t_first_tok: Optional[float] = None
+        last_tail = ""
+
+        def _emit(kind: str, val: Any) -> None:
+            nonlocal last_tail
+            if kind == "reasoning":
+                s = str(val)
+                if not s:
+                    return
+                reasoning_parts.append(s)
+                last_tail = (last_tail + s)[-120:]
+            elif kind == "content":
+                s = str(val)
+                if not s:
+                    return
+                content_parts.append(s)
+                last_tail = (last_tail + s)[-120:]
+            if on_event is not None:
+                on_event(kind, val)
+
+        def _flush_tool() -> None:
+            nonlocal tool_toks, cur_tool_hdr
+            if not tool_toks:
+                return
+            jtxt = self.eng.detokenize(tool_toks).strip()
+            tool_toks = []
+            try:
+                obj = json.loads(jtxt)
+                fname = str(obj.get("name") or cur_tool_hdr or "").strip()
+                fargs = obj.get("args", obj.get("arguments", {}))
+                if fname:
+                    tc_obj = {
+                        "id": f"call_{uuid.uuid4().hex[:10]}",
+                        "type": "function",
+                        "function": {
+                            "name": fname,
+                            "arguments": json.dumps(fargs) if not isinstance(fargs, str) else fargs,
+                        },
+                    }
+                    idx = tool_index_offset + len(tool_calls)
+                    tool_calls.append(tc_obj)
+                    _emit("tool_call", (idx, tc_obj))
+            except Exception:
+                pass
+            cur_tool_hdr = ""
+
+        try:
+            conn.request("POST", "/completion", body=body, headers={"Content-Type": "application/json"})
+            resp = conn.getresponse()
+            if resp.status != 200:
+                err_txt = resp.read().decode("utf-8", errors="replace")
+                raise RuntimeError(f"llama-server /completion HTTP {resp.status}: {err_txt[:400]}")
+
+            while True:
+                raw_line = resp.readline()
+                if not raw_line:
+                    break
+                line = raw_line.decode("utf-8", errors="replace").strip()
+                if not line or not line.startswith("data:"):
+                    continue
+                data_str = line[5:].strip()
+                if not data_str or data_str == "[DONE]":
+                    continue
+                try:
+                    ev = json.loads(data_str)
+                except Exception:
+                    continue
+
+                ev_text = str(ev.get("content", ""))
+                ev_toks = [int(t) for t in (ev.get("tokens") or [])]
+                if ev_toks:
+                    if t_first_tok is None:
+                        t_first_tok = time.perf_counter()
+                    decoded_cnt += len(ev_toks)
+                    emitted_tokens.extend(ev_toks)
+
+                if raw_completion or not started_with_thinking:
+                    if ev_text:
+                        _emit("content", ev_text)
+                elif ev_toks:
+                    has_ctrl = any(tid in ctrl_ids for tid in ev_toks)
+                    if not has_ctrl:
+                        if mode == "thinking":
+                            if ev_text:
+                                _emit("reasoning", ev_text)
+                        elif mode == "text":
+                            if ev_text:
+                                _emit("content", ev_text)
+                        elif mode == "header":
+                            hdr_toks.extend(ev_toks)
+                        elif mode == "tool":
+                            tool_toks.extend(ev_toks)
+                    else:
+                        seg_buf: List[int] = []
+
+                        def _flush_seg() -> None:
+                            nonlocal seg_buf
+                            if not seg_buf:
+                                return
+                            txt = self.eng.detokenize(seg_buf)
+                            seg_buf = []
+                            if mode == "thinking":
+                                _emit("reasoning", txt)
+                            elif mode == "text":
+                                _emit("content", txt)
+
+                        for tid in ev_toks:
+                            if tid == self.id_model:
+                                _flush_seg()
+                                if mode == "tool":
+                                    _flush_tool()
+                                mode = "header"
+                                hdr_toks = []
+                            elif tid == self.id_think:
+                                _flush_seg()
+                                mode = "thinking"
+                                hdr_toks = []
+                            elif tid == self.id_text:
+                                _flush_seg()
+                                mode = "text"
+                                hdr_toks = []
+                            elif tid == self.id_tool_json:
+                                _flush_seg()
+                                cur_tool_hdr = self.eng.detokenize(hdr_toks).strip() if hdr_toks else ""
+                                hdr_toks = []
+                                tool_toks = []
+                                mode = "tool"
+                            elif tid in (self.id_end_msg, self.id_end_samp):
+                                _flush_seg()
+                                if mode == "tool":
+                                    _flush_tool()
+                                mode = "idle"
+                                hdr_toks = []
+                            else:
+                                if mode == "header":
+                                    hdr_toks.append(tid)
+                                elif mode == "tool":
+                                    tool_toks.append(tid)
+                                elif mode in ("thinking", "text"):
+                                    seg_buf.append(tid)
+                        _flush_seg()
+                elif ev_text:
+                    if mode == "thinking":
+                        _emit("reasoning", ev_text)
+                    elif mode == "text":
+                        _emit("content", ev_text)
+
+                cum_dec = prior_decoded_cnt + decoded_cnt
+                if cum_dec >= next_log_at:
+                    dt_s = max(1e-3, time.perf_counter() - (t_first_tok or time.perf_counter()))
+                    clean_tail = last_tail.replace("\n", "\\n")[-90:]
+                    print(
+                        f"[PHOTON-v3] #{req_idx} LIVE | decoded={cum_dec} tok (~{decoded_cnt/dt_s:.1f} tok/s)"
+                        f" | mode={mode} | tail={clean_tail!r}",
+                        flush=True,
+                    )
+                    next_log_at += 2000
+
+                if ev.get("stop"):
+                    final_ev = ev
+                    break
+
+            # Only flush an open tool buffer if this hop actually reached EOS/stop (not mid-tool rolling limit)
+            if mode == "tool" and tool_toks and not final_ev.get("stopped_limit"):
+                _flush_tool()
+        except _ClientDisconnected:
+            aborted = True
+            print(f"[PHOTON-v3] #{req_idx} ABORTED by client disconnect at {prior_decoded_cnt + decoded_cnt} tok!", flush=True)
+        finally:
+            conn.close()
+
+        content = "".join(content_parts)
+        reasoning = "".join(reasoning_parts)
+        end_state = {
+            "mode": mode,
+            "hdr_toks": hdr_toks,
+            "tool_toks": tool_toks,
+            "cur_tool_hdr": cur_tool_hdr,
+        }
+        return content, reasoning, tool_calls, final_ev, aborted, emitted_tokens, end_state
+
+    def _build_rolling_continuation_prompt(
+        self,
+        base_prompt_tokens: List[int],
+        all_gen_tokens: List[int],
+        started_with_thinking: bool,
+        raw_completion: bool,
+        last_user_text: str,
+        roll_hop: int,
+        snap_code_blocks: bool,
+    ) -> Tuple[List[int], float, float, int, int]:
+        """PHOTON Rolling-Thought Continuation:
+        Compresses earlier generated thought/code onto the 81.4 MiB INT4 GPU sidecar,
+        pins the original prompt prefix + recent 3,072 generated tokens verbatim,
+        and resumes generation seamlessly inside the same SSE stream (up to 1M output ceiling!).
+        """
+        t_roll = time.perf_counter()
+        # Strip trailing generation opener (<|message_model|><|content_thinking|> or <|content_text|>) from base_prompt_tokens
+        base_core = list(base_prompt_tokens)
+        if not raw_completion and len(base_core) >= 2:
+            if base_core[-1] in (self.id_think, self.id_text) and base_core[-2] == self.id_model:
+                base_core = base_core[:-2]
+
+        # Cap base_core so rolled prompt stays compact (~8K-14K) and opens maximal fresh generation runway!
+        base_cap = min(6144, max(2048, self.eng.n_ctx // 6))
+        if len(base_core) > base_cap:
+            keep_h = int(base_cap * 0.65)
+            base_core = base_core[:keep_h] + base_core[-(base_cap - keep_h) :]
+
+        tail_keep = min(3072, max(512, len(all_gen_tokens) // 3))
+        older_toks = all_gen_tokens[:-tail_keep]
+        recent_toks = all_gen_tokens[-tail_keep:]
+
+        # Determine exact Inkling-2-Mini control mode right at the boundary before recent_toks[0]
+        split_mode = "thinking" if (started_with_thinking and not raw_completion) else "text"
+        split_hdr: List[int] = []
+        split_tool_name = ""
+        if not raw_completion:
+            for tid in older_toks:
+                if tid == self.id_model:
+                    split_mode = "header"
+                    split_hdr = []
+                elif tid == self.id_think:
+                    split_mode = "thinking"
+                    split_hdr = []
+                elif tid == self.id_text:
+                    split_mode = "text"
+                    split_hdr = []
+                elif tid == self.id_tool_json:
+                    split_tool_name = self.eng.detokenize(split_hdr).strip() if split_hdr else ""
+                    split_hdr = []
+                    split_mode = "tool"
+                elif tid in (self.id_end_msg, self.id_end_samp):
+                    split_mode = "idle"
+                    split_hdr = []
+                elif split_mode == "header":
+                    split_hdr.append(tid)
+
+        # Build exact native opener so recent_toks continues mid-sentence / mid-code with ZERO seam break!
+        if raw_completion:
+            opener_toks: List[int] = []
+        elif split_mode == "thinking":
+            opener_toks = [self.id_model, self.id_think]
+        elif split_mode == "text":
+            opener_toks = [self.id_model, self.id_text]
+        elif split_mode == "tool":
+            opener_toks = self.eng.tokenize(
+                f"<|message_model|>{split_tool_name}<|content_invoke_tool_json|>",
+                add_special=False,
+                parse_special=True,
+            )
+        elif split_mode == "header":
+            opener_toks = [self.id_model] + split_hdr
+        else:
+            opener_toks = []
+
+        # Clean older generated tokens into plain control-token-free text for PHOTON GPU sidecar indexing
+        older_plain = re.sub(r"<\|[^|]+\|>", "\n", self.eng.detokenize(older_toks)).strip()
+        body_t = self.eng.tokenize(older_plain, add_special=False, parse_special=False) if older_plain else []
+
+        mem_hdr_toks = self.eng.tokenize(
+            f"<|message_system|><|content_text|>[PHOTON Rolling Memory (hop {roll_hop}) — key earlier thought & code recalled:]\n",
+            add_special=False,
+            parse_special=True,
+        )
+        mem_end_toks = self.eng.tokenize("\n<|end_message|>", add_special=False, parse_special=True)
+        prefix_t = base_core + mem_hdr_toks
+        suffix_t = mem_end_toks + opener_toks + recent_toks
+
+        if len(body_t) < 64:
+            rolled = prefix_t + body_t + suffix_t
+            return rolled, 0.0, (time.perf_counter() - t_roll) * 1000.0, len(older_toks), len(body_t)
+
+        # Query PHOTON GPU sidecar using the live tail of recent_toks + original user goal!
+        recent_tail_plain = re.sub(r"<\|[^|]+\|>", " ", self.eng.detokenize(recent_toks[-192:])).strip()
+        q_src = f"{last_user_text[:400]}\n{recent_tail_plain[-500:]}".strip() or "continue implementation"
+        query_t = self.eng.tokenize(q_src, add_special=False, parse_special=False)[:160]
+        if not query_t:
+            query_t = recent_toks[-64:]
+
+        cache, cache_hit, is_ultra = self._get_or_build_cache(prefix_t, body_t)
+        c_ms = 0.0 if cache_hit else cache.compress_ms
+        mem_recalled_target = min(3072, max(1024, self.eng.n_ctx // 10))
+        scan_budget = min(self.eng.n_ctx // 2, len(prefix_t) + len(suffix_t) + mem_recalled_target)
+        if is_ultra:
+            rolled, _, s_ms = self.eng.scan_ultra_hierarchy(cache, suffix_t, query_t, max_body_budget=scan_budget)
+        else:
+            rolled, _, s_ms = self.eng.scan_hierarchy(
+                cache,
+                suffix_t,
+                query_t,
+                max_body_budget=scan_budget,
+                snap_code_blocks=snap_code_blocks,
+            )
+        recalled_body_n = max(0, len(rolled) - len(prefix_t) - len(suffix_t))
+        return rolled, c_ms, s_ms, len(older_toks), recalled_body_n
+
+    def _get_or_build_cache(
+        self, prefix_t: List[int], body_t: List[int]
+    ) -> Tuple[PhotonHierarchyCache, bool, bool]:
+        h = hashlib.sha256()
+        h.update(f"{len(prefix_t)}:{len(body_t)}:".encode("ascii"))
+        if len(body_t) <= 65536:
+            h.update(np.asarray(body_t, dtype=np.int32).tobytes())
+        else:
+            arr = np.asarray(body_t, dtype=np.int32)
+            h.update(arr[:8192].tobytes())
+            h.update(arr[len(arr) // 2 - 4096 : len(arr) // 2 + 4096].tobytes())
+            h.update(arr[-8192:].tobytes())
+        key = h.hexdigest()
+
+        if self._cached_body_hash == key and self._cached_hierarchy is not None:
+            return self._cached_hierarchy, True, self._cached_is_ultra
+
+        self._cached_hierarchy = None
+        self._cached_body_hash = None
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+        use_ultra = len(body_t) > 2_000_000
+        if use_ultra:
+            cache = self.eng.build_ultra_hierarchy_cache(prefix_t, np.asarray(body_t, dtype=np.int32))
+        else:
+            cache = self.eng.build_hierarchy_cache(prefix_t, body_t)
+        self._cached_body_hash = key
+        self._cached_hierarchy = cache
+        self._cached_is_ultra = use_ultra
+        return cache, False, use_ultra
+
+    def run_generation(
+        self,
+        prompt_text: str,
+        max_new_tokens: Optional[int] = None,
+        temperature: float = 1.0,
+        photon_mode: str = "auto",
+        snap_code_blocks: bool = True,
+        thinking_effort: float = 0.99,
+        started_with_thinking: bool = True,
+        raw_completion: bool = False,
+        last_user_text: str = "",
+        messages: Optional[List[Dict]] = None,
+        tools: Optional[List[Dict]] = None,
+        on_event: Optional[Any] = None,
+        seed: Optional[int] = None,
+        photon_roll_window: Optional[int] = None,
+    ) -> Tuple[str, str, List[Dict[str, Any]], SpecPhotonMetrics]:
+        with self.lock:
+            self.requests_served += 1
+            req_idx = self.requests_served
+            eff = max(0.0, min(0.99, float(thinking_effort)))
+            mode = (photon_mode or "auto").lower().strip()
+
+            if mode == "mapreduce" and not raw_completion:
+                txt, m = self.eng.generate_stratified_mapreduce(
+                    prompt_text,
+                    reduce_max_tokens=max_new_tokens or 2048,
+                    temp=temperature,
+                    thinking_effort=eff,
+                )
+                if on_event is not None and txt:
+                    on_event("content", txt)
+                return txt, "", [], m
+
+            tokens = self.eng.tokenize(prompt_text, add_special=True, parse_special=True)
+            raw_len = len(tokens)
+            # Reconstructed PHOTON target budget (leaves massive room inside n_ctx for unlimited thinking!)
+            budget = min(self.eng.target_reconstructed_budget, max(2048, self.eng.n_ctx // 3))
+
+            used_direct = False
+            cache_hit = False
+            compress_ms = 0.0
+            select_ms = 0.0
+            route_tag = "DIRECT"
+            arch_len = 0
+
+            if raw_len <= self.eng.direct_threshold:
+                reconstructed = tokens
+                used_direct = True
+            else:
+                t_part = time.perf_counter()
+                # Detect multi-turn / tool-using agentic conversation vs. single huge pasted document!
+                is_single_huge_user_doc = False
+                if messages:
+                    non_sys_msgs = [m for m in messages if str(m.get("role", "")).lower() != "system"]
+                    if len(non_sys_msgs) == 1 and str(non_sys_msgs[0].get("role", "")).lower() == "user" and not tools:
+                        is_single_huge_user_doc = True
+
+                if messages and not raw_completion and not is_single_huge_user_doc:
+                    # Proper 3-zone agentic memory split:
+                    # Pinned Prefix (tools + system + goal) + PHOTON Older Archive + Pinned Recent Tool/Assistant Tail!
+                    prefix_t, body_t, suffix_t, query_t = self._partition_agentic_chat(
+                        messages=messages,
+                        tools=tools,
+                        thinking_effort=eff,
+                        started_with_thinking=started_with_thinking,
+                        budget=budget,
+                    )
+                    route_tag = "PHOTON-AGENT"
+                else:
+                    prefix_t, body_t, suffix_t, query_t = self.eng.partition_prompt(tokens)
+                    route_tag = "PHOTON-DOC"
+                    if len(body_t) == 0 or (len(prefix_t) + len(suffix_t)) > (budget - 256):
+                        if messages and not raw_completion:
+                            prefix_t, body_t, suffix_t, query_t = self._partition_agentic_chat(
+                                messages=messages,
+                                tools=tools,
+                                thinking_effort=eff,
+                                started_with_thinking=started_with_thinking,
+                                budget=budget,
+                            )
+                            route_tag = "PHOTON-AGENT"
+
+                part_ms = (time.perf_counter() - t_part) * 1000.0
+                arch_len = len(body_t)
+
+                if len(body_t) < 32:
+                    reconstructed = prefix_t + body_t + suffix_t
+                    if len(reconstructed) > budget and raw_completion:
+                        reconstructed = tokens[: budget // 3] + tokens[-(budget - budget // 3) :]
+                    select_ms = part_ms
+                else:
+                    cache, cache_hit, is_ultra = self._get_or_build_cache(prefix_t, body_t)
+                    compress_ms = 0.0 if cache_hit else cache.compress_ms
+
+                    if mode == "multihop" and not is_ultra:
+                        txt, m = self.eng.generate_multihop(
+                            prompt_text,
+                            max_new_tokens=max_new_tokens or 2048,
+                            temp=temperature,
+                            hierarchy_cache=cache,
+                        )
+                        if on_event is not None and txt:
+                            on_event("content", txt)
+                        return txt, "", [], m
+
+                    scan_budget = min(self.eng.n_ctx // 2, max(budget, len(prefix_t) + len(suffix_t) + 2048))
+                    if is_ultra:
+                        reconstructed, _, scan_ms = self.eng.scan_ultra_hierarchy(
+                            cache, suffix_t, query_t, max_body_budget=scan_budget
+                        )
+                    else:
+                        reconstructed, _, scan_ms = self.eng.scan_hierarchy(
+                            cache,
+                            suffix_t,
+                            query_t,
+                            max_body_budget=scan_budget,
+                            snap_code_blocks=snap_code_blocks,
+                        )
+                    select_ms = part_ms + scan_ms
+
+            # Final hard guarantee: prompt fits cleanly with huge room left for unlimited thinking!
+            max_prompt_cap = self.eng.n_ctx - 1024
+            if len(reconstructed) > max_prompt_cap:
+                keep_h = max_prompt_cap // 3
+                reconstructed = reconstructed[:keep_h] + reconstructed[-(max_prompt_cap - keep_h) :]
+
+            # True 1M-token output ceiling via PHOTON Rolling-Thought Continuation!
+            total_budget = (
+                int(max_new_tokens)
+                if (max_new_tokens is not None and int(max_new_tokens) > 0)
+                else self.max_output_ceiling
+            )
+            stop_toks = (
+                ["<|content_model_end_sampling|>", "<|end_of_text|>", "<eos>"]
+                if started_with_thinking
+                else ["<|end_message|>", "<|content_model_end_sampling|>", "<|end_of_text|>", "<eos>"]
+            )
+
+            t_srv = time.perf_counter()
+            cur_prompt = list(reconstructed)
+            all_gen_tokens: List[int] = []
+            content_acc: List[str] = []
+            reasoning_acc: List[str] = []
+            tool_calls_all: List[Dict[str, Any]] = []
+            cur_state: Dict[str, Any] = {
+                "mode": "thinking" if (started_with_thinking and not raw_completion) else "text",
+                "hdr_toks": [],
+                "tool_toks": [],
+                "cur_tool_hdr": "",
+            }
+            prompt_ms = 0.0
+            prompt_n = 0
+            cache_n = 0
+            pred_ms = 0.0
+            pred_n = 0
+            draft_n = 0
+            draft_acc = 0
+            roll_hops = 1
+            max_roll_hops = 64
+
+            for hop_i in range(1, max_roll_hops + 1):
+                avail_out = max(128, self.eng.n_ctx - len(cur_prompt) - 32)
+                hop_cap = avail_out
+                if photon_roll_window is not None and int(photon_roll_window) >= 256:
+                    hop_cap = min(avail_out, int(photon_roll_window))
+                hop_max_new = min(hop_cap, max(1, total_budget - pred_n))
+
+                c_part, r_part, tc_part, resp, aborted, emitted_toks, cur_state = self._stream_tokens_special(
+                    cur_prompt,
+                    max_new_tokens=hop_max_new,
+                    temp=temperature,
+                    stop=stop_toks,
+                    started_with_thinking=started_with_thinking,
+                    raw_completion=raw_completion,
+                    cache_prompt=(hop_i == 1),
+                    on_event=on_event,
+                    req_idx=req_idx,
+                    initial_mode=cur_state["mode"],
+                    initial_hdr_toks=cur_state["hdr_toks"],
+                    initial_tool_toks=cur_state["tool_toks"],
+                    initial_tool_hdr=cur_state["cur_tool_hdr"],
+                    tool_index_offset=len(tool_calls_all),
+                    seed=(seed + hop_i - 1) if seed is not None else None,
+                    prior_decoded_cnt=len(all_gen_tokens),
+                )
+                if c_part:
+                    content_acc.append(c_part)
+                if r_part:
+                    reasoning_acc.append(r_part)
+                if tc_part:
+                    tool_calls_all.extend(tc_part)
+                all_gen_tokens.extend(emitted_toks)
+
+                tim = resp.get("timings", {}) or {}
+                prompt_ms += float(tim.get("prompt_ms", 0.0))
+                prompt_n += int(tim.get("prompt_n", 0))
+                if hop_i == 1:
+                    cache_n = int(tim.get("cache_n", 0))
+                pred_ms += float(tim.get("predicted_ms", 0.0))
+                hop_pred_n = int(tim.get("predicted_n", len(emitted_toks)))
+                pred_n += hop_pred_n
+                draft_n += int(tim.get("draft_n", 0))
+                draft_acc += int(tim.get("draft_n_accepted", 0))
+                roll_hops = hop_i
+
+                stop_type = str(resp.get("stop_type") or "").lower()
+                hit_eos = (
+                    bool(resp.get("stopped_eos"))
+                    or bool(resp.get("stopped_word"))
+                    or stop_type in ("eos", "word")
+                )
+                hit_limit = (
+                    bool(resp.get("stopped_limit"))
+                    or stop_type == "limit"
+                    or (not hit_eos and hop_pred_n >= max(1, hop_max_new - 8))
+                )
+
+                if aborted or hit_eos or not hit_limit:
+                    break
+                if pred_n >= total_budget or hop_i >= max_roll_hops or len(all_gen_tokens) < 256:
+                    break
+
+                # Hit KV window mid-generation -> seamlessly roll earlier thought into PHOTON GPU sidecar!
+                cur_prompt, r_c_ms, r_s_ms, older_n, recalled_n = self._build_rolling_continuation_prompt(
+                    base_prompt_tokens=reconstructed,
+                    all_gen_tokens=all_gen_tokens,
+                    started_with_thinking=started_with_thinking,
+                    raw_completion=raw_completion,
+                    last_user_text=last_user_text,
+                    roll_hop=hop_i + 1,
+                    snap_code_blocks=snap_code_blocks,
+                )
+                compress_ms += r_c_ms
+                select_ms += r_s_ms
+                print(
+                    f"[PHOTON-v3] #{req_idx} ROLL-HOP {hop_i + 1} | total_out={pred_n} tok"
+                    f" | compressed_thought={older_n}->{recalled_n} tok (comp={r_c_ms:.1f}ms, scan={r_s_ms:.1f}ms)"
+                    f" | new_prompt={len(cur_prompt)} tok | mode={cur_state['mode']} | resuming seamlessly!",
+                    flush=True,
+                )
+
+            srv_wall_ms = (time.perf_counter() - t_srv) * 1000.0
+            content = "".join(content_acc).strip()
+            reasoning = "".join(reasoning_acc).strip()
+            tool_calls = tool_calls_all
+            pred_tps = (pred_n / max(1e-6, pred_ms / 1000.0)) if pred_ms > 0 else 0.0
+
+            total_pf_ms = compress_ms + select_ms + prompt_ms
+            total_ms = compress_ms + select_ms + srv_wall_ms
+            acc_rate = (draft_acc / draft_n) if draft_n > 0 else 0.0
+            print(
+                f"[PHOTON-v3] #{req_idx} {route_tag}"
+                f"{'(hit)' if cache_hit else ''}"
+                f"{f'[roll={roll_hops}]' if roll_hops > 1 else ''}"
+                f" | in={raw_len}->{len(reconstructed)} (kv_cache={cache_n}, pf_new={prompt_n}, arch={arch_len})"
+                f" | out={pred_n} tok @ {pred_tps:.1f} tok/s (acc={acc_rate*100:.1f}%)"
+                f" | tools={len(tool_calls)} | think_chars={len(reasoning)} | txt_chars={len(content)}"
+                f" | pf={total_pf_ms:.0f}ms | e2e={total_ms/1000:.2f}s",
+                flush=True,
+            )
+            metrics = SpecPhotonMetrics(
+                raw_input_tokens=raw_len,
+                reconstructed_tokens=len(reconstructed),
+                output_tokens=pred_n,
+                compress_ms=compress_ms,
+                select_ms=select_ms,
+                base_prefill_ms=prompt_ms,
+                total_prefill_ms=total_pf_ms,
+                effective_prefill_tok_s=raw_len / max(1e-6, total_pf_ms / 1000.0),
+                decode_ms=pred_ms,
+                decode_tok_s=pred_tps,
+                total_ms=total_ms,
+                draft_n=draft_n,
+                draft_n_accepted=draft_acc,
+                acceptance_rate=acc_rate,
+                cuda_kv_mib=self.eng.cuda_kv_mib,
+                sidecar_vram_mib=self.eng.sidecar_vram_mib,
+                used_direct_path=used_direct,
+                cache_hit=cache_hit,
+                hops=roll_hops,
+            )
+            return content, reasoning, tool_calls, metrics
+
+
+def make_handler(state: PhotonApogeeServerState):
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, fmt: str, *args) -> None:
+            print(f"[PHOTON-v3] {self.address_string()} - {fmt % args}", flush=True)
+
+        def _send_cors(self) -> None:
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+
+        def _send_json(self, obj: Dict, code: int = 200) -> None:
+            raw = json.dumps(obj).encode("utf-8")
+            self.send_response(code)
+            self._send_cors()
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_OPTIONS(self) -> None:
+            self.send_response(204)
+            self._send_cors()
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def do_GET(self) -> None:
+            path = self.path.split("?")[0]
+            if path in ("/", "/index.html"):
+                raw = INDEX_HTML.encode("utf-8")
+                self.send_response(200)
+                self._send_cors()
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            if path == "/health":
+                self._send_json({
+                    "status": "ok",
+                    "engine": "PHOTON v3 Apogee",
+                    "model_id": MODEL_ID,
+                    "base_model": state.base_model_name,
+                    "spec_type": state.eng.spec_type,
+                    "n_ctx": state.eng.n_ctx,
+                    "cuda_kv_mib": round(state.eng.cuda_kv_mib, 2),
+                    "sidecar_vram_mib": round(state.eng.sidecar_vram_mib, 2),
+                    "default_temperature": state.default_temperature,
+                    "default_thinking_effort": state.default_thinking_effort,
+                    "rolling_output_ceiling": state.max_output_ceiling,
+                    "thinking_limit": f"rolling PHOTON continuation up to {state.max_output_ceiling:,} tokens",
+                    "requests_served": state.requests_served,
+                })
+                return
+            if path in ("/v1/models", "/api/v1/models", "/models"):
+                self._send_json({
+                    "object": "list",
+                    "data": [
+                        {
+                            "id": MODEL_ID,
+                            "object": "model",
+                            "created": int(time.time()),
+                            "owned_by": "unofficial-photon-v3-apogee",
+                            "context_length": 1048576,
+                            "max_model_len": 1048576,
+                            "meta": {"n_ctx_train": 1048576},
+                        }
+                    ],
+                })
+                return
+            if path in ("/props", "/v1/props"):
+                self._send_json({
+                    "default_generation_settings": {
+                        "n_ctx": 1048576,
+                        "temperature": state.default_temperature,
+                        "model": MODEL_ID,
+                    },
+                    "total_slots": 1,
+                    "model_path": state.base_model_name,
+                })
+                return
+            if path == "/version":
+                self._send_json({"version": "photon-v3-apogee"})
+                return
+            self._send_json({"error": f"Not found: {path}"}, code=404)
+
+        def do_POST(self) -> None:
+            path = self.path.split("?")[0]
+            length = int(self.headers.get("Content-Length", "0"))
+            raw_body = self.rfile.read(length) if length > 0 else b"{}"
+            try:
+                req = json.loads(raw_body.decode("utf-8"))
+            except Exception as e:
+                self._send_json({"error": f"Invalid JSON: {e}"}, code=400)
+                return
+
+            # Unlimited thinking: if caller omits max_tokens or sends null/0, allow full remaining n_ctx!
+            raw_max = req.get("max_tokens")
+            if raw_max is None:
+                raw_max = req.get("max_completion_tokens")
+            max_tokens: Optional[int] = int(raw_max) if (raw_max is not None and int(raw_max) > 0) else None
+
+            raw_temp = req.get("temperature")
+            temp = float(raw_temp) if raw_temp is not None else state.default_temperature
+            stream = bool(req.get("stream", False))
+            photon_mode = str(req.get("photon_mode") or "auto")
+            snap_code = bool(req.get("snap_code_blocks", True))
+            raw_seed = req.get("seed")
+            req_seed: Optional[int] = int(raw_seed) if raw_seed is not None else None
+            raw_roll_win = req.get("photon_roll_window")
+            roll_window: Optional[int] = int(raw_roll_win) if (raw_roll_win is not None and int(raw_roll_win) > 0) else None
+
+            raw_effort = req.get("thinking_effort")
+            if raw_effort is not None:
+                effort = float(raw_effort)
+            elif req.get("reasoning_effort") is not None:
+                re_val = req.get("reasoning_effort")
+                if isinstance(re_val, (int, float)):
+                    effort = float(re_val)
+                else:
+                    effort = EFFORT_MAP.get(str(re_val).lower().strip(), state.default_thinking_effort)
+            else:
+                effort = state.default_thinking_effort
+            effort = max(0.0, min(0.99, effort))
+
+            headers_sent = False
+            try:
+                if path == "/v1/chat/completions":
+                    messages = req.get("messages", [])
+                    tools = req.get("tools")
+                    last_user_text = ""
+                    for msg in reversed(messages):
+                        if str(msg.get("role", "")).lower() == "user":
+                            c = msg.get("content")
+                            if c is None:
+                                c = ""
+                            if isinstance(c, list):
+                                c = "\n".join(str(p.get("text", "")) for p in c if isinstance(p, dict))
+                            last_user_text = str(c)
+                            break
+
+                    prompt_text, started_thinking = state.format_chat_prompt(
+                        messages, thinking_effort=effort, tools=tools
+                    )
+                    cid = f"chatcmpl-{uuid.uuid4().hex[:12]}"
+                    now = int(time.time())
+
+                    if stream:
+                        # True real-time token-by-token OpenAI SSE streaming (chunked HTTP/1.1)!
+                        # Sends headers + initial role chunk immediately so Hermes never trips its 60s watchdog!
+                        self.send_response(200)
+                        self._send_cors()
+                        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                        self.send_header("Cache-Control", "no-cache")
+                        self.send_header("X-Accel-Buffering", "no")
+                        self.send_header("Transfer-Encoding", "chunked")
+                        self.end_headers()
+                        headers_sent = True
+
+                        def _write_sse_raw(sse_str: str) -> None:
+                            try:
+                                b = sse_str.encode("utf-8")
+                                self.wfile.write(f"{len(b):x}\r\n".encode("ascii") + b + b"\r\n")
+                                self.wfile.flush()
+                            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError) as exc:
+                                raise _ClientDisconnected() from exc
+
+                        def _emit_chunk(delta_obj: Dict[str, Any], finish: Optional[str] = None, extra: Optional[Dict] = None) -> None:
+                            ev_obj: Dict[str, Any] = {
+                                "id": cid,
+                                "object": "chat.completion.chunk",
+                                "created": now,
+                                "model": MODEL_ID,
+                                "choices": [{"index": 0, "delta": delta_obj, "finish_reason": finish}],
+                            }
+                            if extra:
+                                ev_obj.update(extra)
+                            _write_sse_raw(f"data: {json.dumps(ev_obj)}\n\n")
+
+                        # Emit initial role delta immediately so client knows stream is live during prefill!
+                        try:
+                            _emit_chunk({"role": "assistant"})
+                        except _ClientDisconnected:
+                            return
+
+                        def _on_live_event(kind: str, val: Any) -> None:
+                            if kind == "reasoning":
+                                _emit_chunk({"reasoning_content": str(val)})
+                            elif kind == "content":
+                                _emit_chunk({"content": str(val)})
+                            elif kind == "tool_call":
+                                idx, tc = val
+                                _emit_chunk({
+                                    "tool_calls": [{
+                                        "index": idx,
+                                        "id": tc["id"],
+                                        "type": "function",
+                                        "function": tc["function"],
+                                    }]
+                                })
+
+                        content, reasoning, tool_calls, m = state.run_generation(
+                            prompt_text,
+                            max_new_tokens=max_tokens,
+                            temperature=temp,
+                            photon_mode=photon_mode,
+                            snap_code_blocks=snap_code,
+                            thinking_effort=effort,
+                            started_with_thinking=started_thinking,
+                            last_user_text=last_user_text,
+                            messages=messages,
+                            tools=tools,
+                            on_event=_on_live_event,
+                            seed=req_seed,
+                            photon_roll_window=roll_window,
+                        )
+                        finish_reason = "tool_calls" if tool_calls else "stop"
+                        usage_obj = {
+                            "prompt_tokens": m.raw_input_tokens,
+                            "completion_tokens": m.output_tokens,
+                            "total_tokens": m.raw_input_tokens + m.output_tokens,
+                        }
+                        metrics_dict = {
+                            "raw_input_tokens": m.raw_input_tokens,
+                            "reconstructed_tokens": m.reconstructed_tokens,
+                            "output_tokens": m.output_tokens,
+                            "roll_hops": m.hops,
+                            "compress_ms": round(m.compress_ms, 1),
+                            "select_ms": round(m.select_ms, 1),
+                            "base_prefill_ms": round(m.base_prefill_ms, 1),
+                            "total_prefill_ms": round(m.total_prefill_ms, 1),
+                            "effective_prefill_tok_s": round(m.effective_prefill_tok_s, 1),
+                            "decode_tok_s": round(m.decode_tok_s, 1),
+                            "acceptance_rate": round(m.acceptance_rate, 4),
+                            "total_ms": round(m.total_ms, 1),
+                            "used_direct_path": m.used_direct_path,
+                            "cache_hit": m.cache_hit,
+                            "temperature": temp,
+                            "thinking_effort": effort,
+                            "cuda_kv_mib": round(m.cuda_kv_mib, 2),
+                            "sidecar_vram_mib": round(m.sidecar_vram_mib, 2),
+                        }
+                        try:
+                            _emit_chunk({}, finish=finish_reason, extra={"usage": usage_obj, "photon_metrics": metrics_dict})
+                            _write_sse_raw("data: [DONE]\n\n")
+                            self.wfile.write(b"0\r\n\r\n")
+                            self.wfile.flush()
+                        except (_ClientDisconnected, BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                            pass
+                        return
+
+                    content, reasoning, tool_calls, m = state.run_generation(
+                        prompt_text,
+                        max_new_tokens=max_tokens,
+                        temperature=temp,
+                        photon_mode=photon_mode,
+                        snap_code_blocks=snap_code,
+                        thinking_effort=effort,
+                        started_with_thinking=started_thinking,
+                        last_user_text=last_user_text,
+                        messages=messages,
+                        tools=tools,
+                        seed=req_seed,
+                        photon_roll_window=roll_window,
+                    )
+                    finish_reason = "tool_calls" if tool_calls else "stop"
+                    usage_obj = {
+                        "prompt_tokens": m.raw_input_tokens,
+                        "completion_tokens": m.output_tokens,
+                        "total_tokens": m.raw_input_tokens + m.output_tokens,
+                    }
+                    metrics_dict = {
+                        "raw_input_tokens": m.raw_input_tokens,
+                        "reconstructed_tokens": m.reconstructed_tokens,
+                        "output_tokens": m.output_tokens,
+                        "roll_hops": m.hops,
+                        "compress_ms": round(m.compress_ms, 1),
+                        "select_ms": round(m.select_ms, 1),
+                        "base_prefill_ms": round(m.base_prefill_ms, 1),
+                        "total_prefill_ms": round(m.total_prefill_ms, 1),
+                        "effective_prefill_tok_s": round(m.effective_prefill_tok_s, 1),
+                        "decode_tok_s": round(m.decode_tok_s, 1),
+                        "acceptance_rate": round(m.acceptance_rate, 4),
+                        "total_ms": round(m.total_ms, 1),
+                        "used_direct_path": m.used_direct_path,
+                        "cache_hit": m.cache_hit,
+                        "temperature": temp,
+                        "thinking_effort": effort,
+                        "cuda_kv_mib": round(m.cuda_kv_mib, 2),
+                        "sidecar_vram_mib": round(m.sidecar_vram_mib, 2),
+                    }
+
+                    msg_obj: Dict[str, Any] = {"role": "assistant", "content": content}
+                    if reasoning:
+                        msg_obj["reasoning_content"] = reasoning
+                    if tool_calls:
+                        msg_obj["tool_calls"] = tool_calls
+
+                    self._send_json({
+                        "id": cid,
+                        "object": "chat.completion",
+                        "created": now,
+                        "model": MODEL_ID,
+                        "choices": [{"index": 0, "message": msg_obj, "finish_reason": finish_reason}],
+                        "usage": usage_obj,
+                        "photon_metrics": metrics_dict,
+                    })
+                    return
+
+                if path == "/v1/completions":
+                    prompt_text = str(req.get("prompt", ""))
+                    content, _, _, m = state.run_generation(
+                        prompt_text,
+                        max_new_tokens=max_tokens,
+                        temperature=temp,
+                        photon_mode=photon_mode,
+                        snap_code_blocks=snap_code,
+                        thinking_effort=effort,
+                        started_with_thinking=False,
+                        raw_completion=True,
+                    )
+                    self._send_json({
+                        "id": f"cmpl-{uuid.uuid4().hex[:12]}",
+                        "object": "text_completion",
+                        "created": int(time.time()),
+                        "model": MODEL_ID,
+                        "choices": [{"index": 0, "text": content, "finish_reason": "stop"}],
+                        "usage": {
+                            "prompt_tokens": m.raw_input_tokens,
+                            "completion_tokens": m.output_tokens,
+                            "total_tokens": m.raw_input_tokens + m.output_tokens,
+                        },
+                        "photon_metrics": {
+                            "decode_tok_s": round(m.decode_tok_s, 1),
+                            "total_prefill_ms": round(m.total_prefill_ms, 1),
+                            "effective_prefill_tok_s": round(m.effective_prefill_tok_s, 1),
+                            "acceptance_rate": round(m.acceptance_rate, 4),
+                            "used_direct_path": m.used_direct_path,
+                            "cache_hit": m.cache_hit,
+                        },
+                    })
+                    return
+
+                self._send_json({"error": f"Unknown endpoint: {path}"}, code=404)
+            except Exception as exc:
+                traceback.print_exc()
+                if not headers_sent:
+                    self._send_json({"error": {"message": str(exc), "type": "server_error"}}, code=500)
+
+    return Handler
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="PHOTON v3 Apogee OpenAI-Compatible API + Web Chat Server")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8088)
+    parser.add_argument("--model", default=DEFAULT_BASE_MODEL, help="Path to Inkling-2-Mini GGUF (or set PHOTON_BASE_MODEL)")
+    parser.add_argument("--sidecar", default=DEFAULT_SIDECAR, help="Path to inkling2_mini.photon.gguf (or set PHOTON_SIDECAR)")
+    parser.add_argument("--draft", default=DEFAULT_DRAFT, help="Optional DSpark draft GGUF (or set PHOTON_DRAFT_MODEL)")
+    parser.add_argument("--llama-bin-dir", default=DEFAULT_LLAMA_BIN_DIR, help="Directory containing llama-server binary (or set PHOTON_LLAMA_BIN_DIR)")
+    parser.add_argument("--n-ctx", type=int, default=49152)
+    parser.add_argument("--direct-threshold", type=int, default=20480)
+    parser.add_argument("--budget", type=int, default=12288)
+    parser.add_argument("--kv-type", default="f16", choices=["f16", "q8_0", "q5_0", "q4_0"])
+    parser.add_argument("--default-temp", type=float, default=1.0)
+    parser.add_argument("--default-effort", type=float, default=0.99)
+    parser.add_argument("--max-output-ceiling", type=int, default=1_048_576)
+    parser.add_argument("--spec-type", default="auto", help="auto | ngram-mod | ngram-mod,draft-dspark | none")
+    parser.add_argument("--spec-n-max", type=int, default=4)
+    parser.add_argument("--spec-p-min", type=float, default=0.75)
+    args = parser.parse_args()
+
+    if not os.path.exists(args.model):
+        parser.error(
+            f"Base GGUF model not found: {args.model}\n"
+            f"Pass --model /path/to/Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf or set PHOTON_BASE_MODEL."
+        )
+    if not os.path.exists(args.sidecar):
+        parser.error(
+            f"PHOTON sidecar GGUF not found: {args.sidecar}\n"
+            f"Download via: huggingface-cli download Tdamre/Photon-Unofficial-Inkling-2-Mini inkling2_mini.photon.gguf --local-dir weights"
+        )
+
+    if args.spec_type == "auto":
+        # At temp=1.0 creative thinking, high p_min=0.75 + n_max=4 avoids over-drafting waste while
+        # keeping ngram-mod(128) blazing fast on code/HTML/JSON copy bursts!
+        chosen_spec = "ngram-mod,draft-dspark" if os.path.exists(args.draft) else "ngram-mod"
+    else:
+        chosen_spec = args.spec_type
+
+    print("Booting PHOTON v3 Apogee Engine on RTX 4090...", flush=True)
+    eng_kwargs: Dict[str, Any] = dict(
+        base_model_path=args.model,
+        sidecar_gguf_path=args.sidecar,
+        draft_model_path=args.draft if (os.path.exists(args.draft) and "draft-" in chosen_spec) else None,
+        spec_type=chosen_spec,
+        spec_draft_n_max=args.spec_n_max,
+        spec_draft_p_min=args.spec_p_min,
+        spec_ngram_n=16,
+        spec_ngram_m=128,
+        n_ctx=args.n_ctx,
+        n_batch=2048,
+        n_ubatch=512,
+        flash_attn=True,
+        swa_full=False,
+        kv_type_k=args.kv_type,
+        kv_type_v=args.kv_type,
+        table_dtype="int4",
+        sidecar_half=True,
+        target_reconstructed_budget=args.budget,
+    )
+    if args.llama_bin_dir:
+        eng_kwargs["llama_bin_dir"] = args.llama_bin_dir
+    eng = PhotonSpeculativeEngine(**eng_kwargs)
+    eng.direct_threshold = min(args.direct_threshold, args.n_ctx - 8192)
+    eng.generate(
+        "<|message_system|><|content_text|>Thinking effort level: 0<|end_message|>"
+        "<|message_user|><|content_text|>Say OK.<|end_message|><|message_model|><|content_text|>",
+        max_new_tokens=8,
+        temp=0.0,
+    )
+
+    state = PhotonApogeeServerState(
+        eng,
+        os.path.basename(args.model),
+        default_temperature=args.default_temp,
+        default_thinking_effort=args.default_effort,
+        max_output_ceiling=args.max_output_ceiling,
+    )
+    httpd = ThreadingHTTPServer((args.host, args.port), make_handler(state))
+    spec_desc = (
+        f"{eng.spec_type} (m=128 -> DSpark n={args.spec_n_max}, p_min={args.spec_p_min})"
+        if "draft-" in eng.spec_type
+        else f"{eng.spec_type} (m=128)"
+    )
+    print(
+        f"\n============================================================\n"
+        f"  PHOTON v3 APOGEE SERVER READY!\n"
+        f"  Web Chat UI : http://{args.host}:{args.port}/\n"
+        f"  OpenAI API  : http://{args.host}:{args.port}/v1\n"
+        f"  Health Check: http://{args.host}:{args.port}/health\n"
+        f"  Model       : {os.path.basename(args.model)} (99.2% ret.)\n"
+        f"  Speculation : {spec_desc}\n"
+        f"  Sidecar     : {eng.sidecar_vram_mib:.2f} MiB (INT4 folded)\n"
+        f"  Fixed KV    : {eng.cuda_kv_mib:.1f} MiB ({args.kv_type}, n_ctx={args.n_ctx})\n"
+        f"  Direct Loss : <= {eng.direct_threshold} tok (cache_prompt=True); PHOTON budget={args.budget}\n"
+        f"  Rolling Out : PHOTON Rolling-Thought Continuation up to {args.max_output_ceiling:,} tok (1M)!\n"
+        f"  Defaults    : temp={args.default_temp}, thinking={args.default_effort}\n"
+        f"============================================================\n",
+        flush=True,
+    )
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.server_close()
+        eng.close()
+
+
+if __name__ == "__main__":
+    main()
