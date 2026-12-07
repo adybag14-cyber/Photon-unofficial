@@ -123,9 +123,10 @@ python photon/server.py \
   --model /path/to/Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf \
   --sidecar weights/inkling2_mini.photon.gguf \
   --host 127.0.0.1 --port 8088 \
-  --n-ctx 65536 --direct-threshold 36864 --budget 22528 \
+  --n-ctx 65536 --direct-threshold 36864 --budget 20480 \
   --max-output-ceiling 1048576 \
-  --spec-type auto --spec-n-max 4 --spec-p-min 0.75 \
+  --spec-type auto --spec-n-max 4 --spec-p-min 0.0 --spec-draft-sampling probabilistic \
+  --spec-ngram-match 12 --spec-ngram-max 64 \
   --default-temp 1.0 --default-effort 0.99
 ```
 
@@ -157,20 +158,20 @@ for chunk in stream:
 
 ### How It Works Under the Hood
 
-1. **3-Zone `PHOTON-AGENT` Memory (Zero Tool-Loop Amnesia):**
+1. **Epoch Append-Only 3-Zone `PHOTON-AGENT` Memory (Zero Tool-Loop Amnesia + `45×` Faster Multi-Turn Prefill):**
    - Sessions up to `--direct-threshold` (`36,864` tok inside `n_ctx=65,536`, `2,288 MiB` `F16` KV) run **100% lossless direct** with prefix KV reuse (`cache_prompt=True` — verified `78–252 ms` prefill on `14.4K`-token Hermes tool turns!), dropping old completed `reasoning_content` scratchpads so prior thinking never bloats later turns.
-   - Above `36,864` tokens (up to `100M` tokens), `PHOTON-AGENT` partitions multi-turn agent histories cleanly into:
-     - **Zone 1 (Pinned Prefix — verbatim):** `<|message_system|>tool_declare<|content_xml|>...` schemas + system rules + `Thinking effort level` + **all earlier user messages/clarifications** (up to `1,024` tok).
-     - **Zone 2 (PHOTON Long-Term Archive — `81.38 MiB INT4` GPU sidecar):** older turns & giant file/log dumps stripped of raw control tags so AST span slicing never breaks chat framing, queried using the user goal + newest tool/error tail.
-     - **Zone 3 (Pinned Active Working Tail — verbatim, zero-orphan tool pairing):** newest assistant tool calls + fresh `<|message_tool|>` outputs with automatic `tool_call_id -> tool_name` resolution, capping any single huge tool output at `1,536` tokens in the tail (archiving the full output in PHOTON) so one giant `ls`/`cat` dump can **never** evict prior user answers or assistant decisions!
+   - Above `36,864` tokens (up to `100M` tokens), `PHOTON-AGENT` partitions multi-turn agent histories cleanly into **3 zones** (Pinned Prefix `tool_declare`/system/all earlier user goals + `81.38 MiB` GPU Archive + Pinned Working Tail with zero-orphan tool pairing and a `1,536`-tok per-tool cap) **and freezes each compacted Epoch base (`~20.5K` tok)**:
+     - Consecutive autonomous `assistant/tool` turns strictly **append** onto the frozen Epoch base until reaching `36,864` tokens (~15–25 turns per epoch!), achieving **`99.4%` KV cache reuse (`216–241 ms` prefill = `274K–397K eff tok/s` on `66K–86K` sessions — `45×–56×` faster than re-prefilling every turn!)**.
+     - Fresh human `role="user"` follow-ups automatically run a new `PHOTON-AGENT` GPU scan over the full archive (`~250 ms` on GPU) so archival questions always retrieve freshly.
 2. **Real-Time Chunked SSE Streaming + Bit-Exact Native Token-ID Parser + Disconnect Abort:**
    - Streams `Transfer-Encoding: chunked` OpenAI SSE immediately (initial role delta in `~18 ms`, first live thinking token in `~186 ms`), preventing IDE 60 s stream-stale watchdogs during deep `xhigh` thinking.
-   - Splits `Inkling-2-Mini`'s native control token IDs (`<|content_thinking|>=200008`, `<|content_text|>=200004`, `<|content_invoke_tool_json|>`, `<|content_model_end_sampling|>=200006`) cleanly into `reasoning_content`, `content`, and OpenAI `tool_calls`.
-   - Closing/cancelling the client socket immediately aborts the upstream `llama-server` slot (`< 10 ms`), preventing orphaned GPU runs.
+   - Splits `Inkling-2-Mini`'s native control token IDs (`<|content_thinking|>=200008`, `<|content_text|>=200004`, `<|content_invoke_tool_json|>`, `<|content_model_end_sampling|>=200006`) cleanly into `reasoning_content`, `content`, and OpenAI `tool_calls` across **all** reasoning levels (including `reasoning_effort="none"` / `0.0`).
+   - Closing/cancelling the client socket immediately aborts the upstream `llama-server` slot (`< 10 ms`) silently with zero orphaned GPU runs.
 3. **PHOTON Rolling-Thought Continuation (`1M` Single-Turn Output Ceiling):**
    - When an uninterrupted thinking or code generation reaches `n_ctx` (`stop_type == "limit"`) without emitting EOS, `server.py` automatically compresses the earlier output onto the `81.38 MiB` GPU sidecar (keeping the last `3,072` generated tokens verbatim with exact control-mode framing) and resumes seamlessly inside the **same SSE stream** — verified across **4 continuous hops up to `96,000` tokens** (`2.95×` beyond `n_ctx=32,768`) in **`45.8 ms` total GPU compression** at flat **`15.16 GiB` VRAM**!
-4. **Empirical `temp=1.0` vs. Greedy Speculation Tuning (`bench_flappy3d_v2.py`):**
-   - On greedy/code-copy tasks, `ngram-mod(m=128) -> DSpark(n=7, p_min=0.0)` hits `290–527 tok/s`. At creative `temp=1.0, top_p=1.0`, `n=7, p_min=0.0` over-drafts (`16–18%` acc, `79.9 tok/s`). Tightening to **`--spec-n-max 4 --spec-p-min 0.75`** restores full `temp=1.0` speed (`90.1–100.6 tok/s`, faster than baseline while keeping `ngram-mod` copy bursts active!):
+4. **Empirical `temp=1.0` Probabilistic Speculative Cascade (`slot_spec=True` Verified at `65K`!):**
+   - In `llama.cpp b13030`, setting `--spec-draft-p-min 0.75` silently disables the entire speculative slot (`slot_spec=False`, `acc=0.0%`), while greedy `n=7, p_min=0.0` over-drafts on creative `temp=1.0` thinking (`79.9 tok/s`).
+   - Switching to **`ngram-mod(12/64) -> DSpark(n=4, p_min=0.0, --spec-draft-sampling probabilistic)`** keeps `slot_spec=True` live at `n_ctx=65,536`, hitting **`204.7 tok/s` (`2.23×` baseline!) on `temp=1.0` TypeScript code edits**, **`110–174 tok/s` (`37–80%` acc) on `66K–86K` agent tool turns**, and **`94.6 tok/s`** on open-ended creative thinking (faster than baseline `93.0 tok/s`)! (`/health` reports `"speculative_active": true` live.)
 
 | Run (`Inkling-2-Mini IQ3_S`, `temp=1.0`, `seed=42`, `n_ctx=32,768`) | Effort | Wall-Clock | Output Tok | Decode Speed | Roll Hops | Peak VRAM | Offline 3D HTML (`node --check`) |
 |---|---|---:|---:|---:|---:|---:|---|

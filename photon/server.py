@@ -485,6 +485,14 @@ class PhotonApogeeServerState:
         self._cached_body_hash: Optional[str] = None
         self._cached_hierarchy: Optional[PhotonHierarchyCache] = None
         self._cached_is_ultra: bool = False
+        # Epoch-based append-only PHOTON-AGENT KV cache preservation state
+        self._epoch_id: int = 0
+        self._epoch_base_tokens: Optional[List[int]] = None
+        self._epoch_msg_count: int = 0
+        self._epoch_session_fp: Optional[str] = None
+        self._epoch_eff_str: str = ""
+        self._epoch_arch_len: int = 0
+        self.speculative_active: bool = False
         self.requests_served: int = 0
 
         def _tok1(s: str) -> int:
@@ -742,6 +750,47 @@ class PhotonApogeeServerState:
         else:
             parts.append("<|message_model|><|content_text|>")
             return "".join(parts), False
+
+    @classmethod
+    def _compute_agent_fp(
+        cls, tools: Optional[List[Dict]], sys_msgs: List[Dict], prefix_non_sys: List[Dict]
+    ) -> str:
+        """Stable SHA-256 fingerprint of (tools, system, prefix non-sys messages) for Epoch append verification."""
+        h = hashlib.sha256()
+        h.update(cls._format_tool_declare(tools).encode("utf-8"))
+        for m in sys_msgs:
+            h.update(b"\x01S:")
+            h.update(cls._extract_text(m.get("content")).encode("utf-8"))
+        tc_map = cls._build_tool_id_map(prefix_non_sys)
+        for m in prefix_non_sys:
+            h.update(b"\x01M:")
+            h.update(cls._format_single_message(m, tc_map, include_reasoning=False).encode("utf-8"))
+        return h.hexdigest()
+
+    def _render_capped_message(
+        self, msg: Dict, tc_id_map: Dict[str, str], single_msg_cap: int = 1536
+    ) -> Tuple[str, int, bool]:
+        """Render one message without old reasoning; cap huge single tool dumps cleanly."""
+        rendered = self._format_single_message(msg, tc_id_map, include_reasoning=False)
+        rtoks = self.eng.tokenize(rendered, add_special=False, parse_special=True)
+        if len(rtoks) <= single_msg_cap:
+            return rendered, len(rtoks), False
+        raw_txt = self._extract_text(msg.get("content"))
+        content_toks = self.eng.tokenize(raw_txt, add_special=False, parse_special=False)
+        keep_head = min(512, single_msg_cap // 3)
+        keep_tail = max(256, single_msg_cap - keep_head - 128)
+        if len(content_toks) > (keep_head + keep_tail + 64):
+            clipped_txt = (
+                self.eng.detokenize(content_toks[:keep_head])
+                + "\n... [middle of large output indexed in PHOTON memory] ...\n"
+                + self.eng.detokenize(content_toks[-keep_tail:])
+            )
+            clipped_msg = dict(msg)
+            clipped_msg["content"] = clipped_txt
+            clipped_rendered = self._format_single_message(clipped_msg, tc_id_map, include_reasoning=False)
+            ctoks = self.eng.tokenize(clipped_rendered, add_special=False, parse_special=True)
+            return clipped_rendered, len(ctoks), True
+        return rendered, len(rtoks), False
 
     def _partition_agentic_chat(
         self,
@@ -1059,7 +1108,7 @@ class PhotonApogeeServerState:
                     decoded_cnt += len(ev_toks)
                     emitted_tokens.extend(ev_toks)
 
-                if raw_completion or not started_with_thinking:
+                if raw_completion:
                     if ev_text:
                         _emit("content", ev_text)
                 elif ev_toks:
@@ -1366,73 +1415,128 @@ class PhotonApogeeServerState:
                 t_part = time.perf_counter()
                 # Detect multi-turn / tool-using agentic conversation vs. single huge pasted document!
                 is_single_huge_user_doc = False
+                sys_msgs_all: List[Dict] = []
+                non_sys_all: List[Dict] = []
                 if messages:
-                    non_sys_msgs = [m for m in messages if str(m.get("role", "")).lower() != "system"]
-                    if len(non_sys_msgs) == 1 and str(non_sys_msgs[0].get("role", "")).lower() == "user" and not tools:
+                    sys_msgs_all = [m for m in messages if str(m.get("role", "")).lower() == "system"]
+                    non_sys_all = [m for m in messages if str(m.get("role", "")).lower() != "system"]
+                    if len(non_sys_all) == 1 and str(non_sys_all[0].get("role", "")).lower() == "user" and not tools:
                         is_single_huge_user_doc = True
 
-                if messages and not raw_completion and not is_single_huge_user_doc:
-                    # Proper 3-zone agentic memory split:
-                    # Pinned Prefix (tools + system + goal) + PHOTON Older Archive + Pinned Recent Tool/Assistant Tail!
-                    prefix_t, body_t, suffix_t, query_t = self._partition_agentic_chat(
-                        messages=messages,
-                        tools=tools,
-                        thinking_effort=eff,
-                        started_with_thinking=started_with_thinking,
-                        budget=budget,
-                    )
-                    route_tag = "PHOTON-AGENT"
-                else:
-                    prefix_t, body_t, suffix_t, query_t = self.eng.partition_prompt(tokens)
-                    route_tag = "PHOTON-DOC"
-                    if len(body_t) == 0 or (len(prefix_t) + len(suffix_t)) > (budget - 256):
-                        if messages and not raw_completion:
-                            prefix_t, body_t, suffix_t, query_t = self._partition_agentic_chat(
-                                messages=messages,
-                                tools=tools,
-                                thinking_effort=eff,
-                                started_with_thinking=started_with_thinking,
-                                budget=budget,
-                            )
-                            route_tag = "PHOTON-AGENT"
-
-                part_ms = (time.perf_counter() - t_part) * 1000.0
-                arch_len = len(body_t)
-
-                if len(body_t) < 32:
-                    reconstructed = prefix_t + body_t + suffix_t
-                    if len(reconstructed) > budget and raw_completion:
-                        reconstructed = tokens[: budget // 3] + tokens[-(budget - budget // 3) :]
-                    select_ms = part_ms
-                else:
-                    cache, cache_hit, is_ultra = self._get_or_build_cache(prefix_t, body_t)
-                    compress_ms = 0.0 if cache_hit else cache.compress_ms
-
-                    if mode == "multihop" and not is_ultra:
-                        txt, m = self.eng.generate_multihop(
-                            prompt_text,
-                            max_new_tokens=max_new_tokens or 2048,
-                            temp=temperature,
-                            hierarchy_cache=cache,
+                # --- EPOCH-BASED APPEND-ONLY FAST PATH (40x-65x faster prefill on multi-turn tool loops!) ---
+                # Keep the compacted Epoch base bit-for-bit identical across consecutive tool turns and only
+                # append new turns until `len(epoch_base + delta) > direct_threshold`, giving 100% KV cache reuse!
+                eff_str = "0" if eff == 0.0 else f"{eff:g}"
+                gen_open_str = "<|message_model|><|content_thinking|>" if started_with_thinking else "<|message_model|><|content_text|>"
+                used_epoch_append = False
+                if (
+                    messages
+                    and not raw_completion
+                    and not is_single_huge_user_doc
+                    and mode == "auto"
+                    and self._epoch_base_tokens is not None
+                    and self._epoch_eff_str == eff_str
+                    and len(non_sys_all) >= self._epoch_msg_count
+                    # On fresh human `user` follow-ups, re-scan PHOTON memory so archival questions retrieve freshly;
+                    # on autonomous `tool`/`assistant` turns, stay strictly append-only for instant KV cache hits!
+                    and (len(non_sys_all) == 0 or str(non_sys_all[-1].get("role", "")).lower() != "user")
+                ):
+                    cur_fp = self._compute_agent_fp(tools, sys_msgs_all, non_sys_all[: self._epoch_msg_count])
+                    if cur_fp == self._epoch_session_fp:
+                        tc_id_map = self._build_tool_id_map(messages)
+                        delta_parts: List[str] = []
+                        for dm in non_sys_all[self._epoch_msg_count :]:
+                            d_ren, _, _ = self._render_capped_message(dm, tc_id_map, single_msg_cap=1536)
+                            if d_ren:
+                                delta_parts.append(d_ren)
+                        delta_toks = self.eng.tokenize(
+                            "".join(delta_parts) + gen_open_str, add_special=False, parse_special=True
                         )
-                        if on_event is not None and txt:
-                            on_event("content", txt)
-                        return txt, "", [], m
+                        cand_epoch = self._epoch_base_tokens + delta_toks
+                        if len(cand_epoch) <= self.eng.direct_threshold:
+                            reconstructed = cand_epoch
+                            route_tag = f"PHOTON-EPOCH-{self._epoch_id}"
+                            cache_hit = True
+                            arch_len = self._epoch_arch_len
+                            select_ms = (time.perf_counter() - t_part) * 1000.0
+                            used_epoch_append = True
 
-                    scan_budget = min(self.eng.n_ctx // 2, max(budget, len(prefix_t) + len(suffix_t) + 2048))
-                    if is_ultra:
-                        reconstructed, _, scan_ms = self.eng.scan_ultra_hierarchy(
-                            cache, suffix_t, query_t, max_body_budget=scan_budget
+                if not used_epoch_append:
+                    if messages and not raw_completion and not is_single_huge_user_doc:
+                        # Proper 3-zone agentic memory split:
+                        # Pinned Prefix (tools + system + user goals) + PHOTON Older Archive + Pinned Recent Tail!
+                        prefix_t, body_t, suffix_t, query_t = self._partition_agentic_chat(
+                            messages=messages,
+                            tools=tools,
+                            thinking_effort=eff,
+                            started_with_thinking=started_with_thinking,
+                            budget=budget,
                         )
+                        route_tag = "PHOTON-AGENT"
                     else:
-                        reconstructed, _, scan_ms = self.eng.scan_hierarchy(
-                            cache,
-                            suffix_t,
-                            query_t,
-                            max_body_budget=scan_budget,
-                            snap_code_blocks=snap_code_blocks,
-                        )
-                    select_ms = part_ms + scan_ms
+                        prefix_t, body_t, suffix_t, query_t = self.eng.partition_prompt(tokens)
+                        route_tag = "PHOTON-DOC"
+                        if len(body_t) == 0 or (len(prefix_t) + len(suffix_t)) > (budget - 256):
+                            if messages and not raw_completion:
+                                prefix_t, body_t, suffix_t, query_t = self._partition_agentic_chat(
+                                    messages=messages,
+                                    tools=tools,
+                                    thinking_effort=eff,
+                                    started_with_thinking=started_with_thinking,
+                                    budget=budget,
+                                )
+                                route_tag = "PHOTON-AGENT"
+
+                    part_ms = (time.perf_counter() - t_part) * 1000.0
+                    arch_len = len(body_t)
+
+                    if len(body_t) < 32:
+                        reconstructed = prefix_t + body_t + suffix_t
+                        if len(reconstructed) > budget and raw_completion:
+                            reconstructed = tokens[: budget // 3] + tokens[-(budget - budget // 3) :]
+                        select_ms = part_ms
+                    else:
+                        cache, cache_hit, is_ultra = self._get_or_build_cache(prefix_t, body_t)
+                        compress_ms = 0.0 if cache_hit else cache.compress_ms
+
+                        if mode == "multihop" and not is_ultra:
+                            txt, m = self.eng.generate_multihop(
+                                prompt_text,
+                                max_new_tokens=max_new_tokens or 2048,
+                                temp=temperature,
+                                hierarchy_cache=cache,
+                            )
+                            if on_event is not None and txt:
+                                on_event("content", txt)
+                            return txt, "", [], m
+
+                        scan_budget = min(self.eng.n_ctx // 2, max(budget, len(prefix_t) + len(suffix_t) + 2048))
+                        if is_ultra:
+                            reconstructed, _, scan_ms = self.eng.scan_ultra_hierarchy(
+                                cache, suffix_t, query_t, max_body_budget=scan_budget
+                            )
+                        else:
+                            reconstructed, _, scan_ms = self.eng.scan_hierarchy(
+                                cache,
+                                suffix_t,
+                                query_t,
+                                max_body_budget=scan_budget,
+                                snap_code_blocks=snap_code_blocks,
+                            )
+                        select_ms = part_ms + scan_ms
+
+                    # Freeze this compacted PHOTON-AGENT state as a new append-only Epoch base!
+                    if route_tag == "PHOTON-AGENT" and messages and not raw_completion:
+                        base_no_open = list(reconstructed)
+                        if len(base_no_open) >= 2 and base_no_open[-1] in (self.id_think, self.id_text) and base_no_open[-2] == self.id_model:
+                            base_no_open = base_no_open[:-2]
+                        self._epoch_id += 1
+                        self._epoch_base_tokens = base_no_open
+                        self._epoch_msg_count = len(non_sys_all)
+                        self._epoch_session_fp = self._compute_agent_fp(tools, sys_msgs_all, non_sys_all)
+                        self._epoch_eff_str = eff_str
+                        self._epoch_arch_len = arch_len
+                        route_tag = f"PHOTON-EPOCH-{self._epoch_id}(new)"
 
             # Final hard guarantee: prompt fits cleanly with huge room left for unlimited thinking!
             max_prompt_cap = self.eng.n_ctx - 1024
@@ -1448,7 +1552,7 @@ class PhotonApogeeServerState:
             )
             stop_toks = (
                 ["<|content_model_end_sampling|>", "<|end_of_text|>", "<eos>"]
-                if started_with_thinking
+                if not raw_completion
                 else ["<|end_message|>", "<|content_model_end_sampling|>", "<|end_of_text|>", "<eos>"]
             )
 
@@ -1602,6 +1706,12 @@ def make_handler(state: PhotonApogeeServerState):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
+        def handle(self) -> None:
+            try:
+                super().handle()
+            except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+                pass
+
         def log_message(self, fmt: str, *args) -> None:
             print(f"[PHOTON-v3] {self.address_string()} - {fmt % args}", flush=True)
 
@@ -1643,6 +1753,7 @@ def make_handler(state: PhotonApogeeServerState):
                     "model_id": MODEL_ID,
                     "base_model": state.base_model_name,
                     "spec_type": state.eng.spec_type,
+                    "speculative_active": state.speculative_active,
                     "n_ctx": state.eng.n_ctx,
                     "cuda_kv_mib": round(state.eng.cuda_kv_mib, 2),
                     "sidecar_vram_mib": round(state.eng.sidecar_vram_mib, 2),
@@ -1961,14 +2072,17 @@ def main() -> None:
     parser.add_argument("--llama-bin-dir", default=DEFAULT_LLAMA_BIN_DIR, help="Directory containing llama-server binary (or set PHOTON_LLAMA_BIN_DIR)")
     parser.add_argument("--n-ctx", type=int, default=65536)
     parser.add_argument("--direct-threshold", type=int, default=36864)
-    parser.add_argument("--budget", type=int, default=22528)
+    parser.add_argument("--budget", type=int, default=20480)
     parser.add_argument("--kv-type", default="f16", choices=["f16", "q8_0", "q5_0", "q4_0"])
     parser.add_argument("--default-temp", type=float, default=1.0)
     parser.add_argument("--default-effort", type=float, default=0.99)
     parser.add_argument("--max-output-ceiling", type=int, default=1_048_576)
     parser.add_argument("--spec-type", default="auto", help="auto | ngram-mod | ngram-mod,draft-dspark | none")
     parser.add_argument("--spec-n-max", type=int, default=4)
-    parser.add_argument("--spec-p-min", type=float, default=0.75)
+    parser.add_argument("--spec-p-min", type=float, default=0.0)
+    parser.add_argument("--spec-draft-sampling", default="probabilistic", choices=["probabilistic", "greedy"])
+    parser.add_argument("--spec-ngram-match", type=int, default=12)
+    parser.add_argument("--spec-ngram-max", type=int, default=64)
     args = parser.parse_args()
 
     if not os.path.exists(args.model):
@@ -1983,8 +2097,8 @@ def main() -> None:
         )
 
     if args.spec_type == "auto":
-        # At temp=1.0 creative thinking, high p_min=0.75 + n_max=4 avoids over-drafting waste while
-        # keeping ngram-mod(128) blazing fast on code/HTML/JSON copy bursts!
+        # Empirically verified optimal temp=1.0 cascade: probabilistic DSpark(n=4, p_min=0.0) + ngram-mod(12/64)
+        # gives 204.7 tok/s (2.23x baseline) on code edits AND 94.6 tok/s on creative thinking!
         chosen_spec = "ngram-mod,draft-dspark" if os.path.exists(args.draft) else "ngram-mod"
     else:
         chosen_spec = args.spec_type
@@ -1997,8 +2111,9 @@ def main() -> None:
         spec_type=chosen_spec,
         spec_draft_n_max=args.spec_n_max,
         spec_draft_p_min=args.spec_p_min,
-        spec_ngram_n=16,
-        spec_ngram_m=128,
+        spec_draft_sampling=args.spec_draft_sampling if "draft-" in chosen_spec else None,
+        spec_ngram_n=args.spec_ngram_match,
+        spec_ngram_m=args.spec_ngram_max,
         n_ctx=args.n_ctx,
         n_batch=2048,
         n_ubatch=512,
@@ -2020,6 +2135,17 @@ def main() -> None:
         max_new_tokens=8,
         temp=0.0,
     )
+    spec_slot_ok = False
+    try:
+        conn_s = http.client.HTTPConnection("127.0.0.1", eng.port, timeout=5.0)
+        conn_s.request("GET", "/slots")
+        rs = conn_s.getresponse()
+        slots_data = json.loads(rs.read().decode("utf-8", errors="replace"))
+        if slots_data and isinstance(slots_data, list):
+            spec_slot_ok = bool(slots_data[0].get("speculative", False))
+        conn_s.close()
+    except Exception:
+        pass
 
     state = PhotonApogeeServerState(
         eng,
@@ -2028,11 +2154,12 @@ def main() -> None:
         default_thinking_effort=args.default_effort,
         max_output_ceiling=args.max_output_ceiling,
     )
+    state.speculative_active = spec_slot_ok
     httpd = ThreadingHTTPServer((args.host, args.port), make_handler(state))
     spec_desc = (
-        f"{eng.spec_type} (m=128 -> DSpark n={args.spec_n_max}, p_min={args.spec_p_min})"
+        f"{eng.spec_type} (ngram={args.spec_ngram_match}/{args.spec_ngram_max} -> DSpark n={args.spec_n_max}, p_min={args.spec_p_min}, {args.spec_draft_sampling}, active={spec_slot_ok})"
         if "draft-" in eng.spec_type
-        else f"{eng.spec_type} (m=128)"
+        else f"{eng.spec_type} (ngram={args.spec_ngram_match}/{args.spec_ngram_max}, active={spec_slot_ok})"
     )
     print(
         f"\n============================================================\n"

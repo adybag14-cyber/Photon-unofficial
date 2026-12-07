@@ -129,17 +129,18 @@ python photon/server.py \
   --model /path/to/Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf \
   --sidecar weights/inkling2_mini.photon.gguf \
   --host 127.0.0.1 --port 8088 \
-  --n-ctx 65536 --direct-threshold 36864 --budget 22528 \
+  --n-ctx 65536 --direct-threshold 36864 --budget 20480 \
   --max-output-ceiling 1048576 \
-  --spec-type auto --spec-n-max 4 --spec-p-min 0.75 \
+  --spec-type auto --spec-n-max 4 --spec-p-min 0.0 --spec-draft-sampling probabilistic \
+  --spec-ngram-match 12 --spec-ngram-max 64 \
   --default-temp 1.0 --default-effort 0.99
 ```
 
 - **Endpoints:** Web UI `http://127.0.0.1:8088/` · OpenAI/Hermes API `http://127.0.0.1:8088/v1` (Model ID `photon-v3-apogee-inkling-2-mini-iq3s`) · `/v1/models`, `/props`, `/health` (advertise `context_length: 1048576`).
-- **3-Zone `PHOTON-AGENT` Memory (Anti-Amnesia):** Sessions $\le 36,864$ tokens run **100% lossless direct** with prefix KV reuse (`78–252 ms` prefill on `14.4K`-token Hermes tool turns, dropping past `reasoning_content` scratchpads). Above `36,864` tokens (up to `100M`), `server.py` pins `tool_declare` + system + all earlier user turns at the prefix and the newest assistant/tool turns verbatim at the tail (with `tool_call_id` resolution, zero-orphan tool pairing, and a `1,536`-tok per-tool cap so one giant `ls`/`cat` dump never evicts prior decisions while the full output is indexed in the `81.38 MiB INT4` GPU sidecar).
-- **True Chunked SSE + Exact Token-ID Splitting + Instant Disconnect Abort:** Streams `reasoning_content`, `content`, and OpenAI `tool_calls` live (`~18 ms` headers, `~186 ms` to first thinking token) using `Inkling-2-Mini`'s exact control token IDs, and aborts upstream GPU slots in `< 10 ms` on client disconnect.
+- **Epoch Append-Only 3-Zone `PHOTON-AGENT` Memory (Anti-Amnesia + `45×` Faster Prefill):** Sessions $\le 36,864$ tokens run **100% lossless direct** with prefix KV reuse (`78–252 ms` prefill on `14.4K`-token Hermes tool turns, dropping past `reasoning_content` scratchpads). Above `36,864` tokens (up to `100M`), `server.py` compacts once per ~16K-token epoch into a frozen `~20.5K` base (pinning `tool_declare` + system + all earlier user turns at the prefix and newest assistant/tool turns verbatim at the tail with zero-orphan pairing + `1,536`-tok per-tool cap) and strictly appends consecutive tool turns for **`99.4%` KV cache reuse (`216–241 ms` prefill = `274K–397K eff tok/s` on `66K–86K` sessions!)**.
+- **True Chunked SSE + Exact Token-ID Splitting + Instant Disconnect Abort:** Streams `reasoning_content`, `content`, and OpenAI `tool_calls` live across all reasoning efforts (including `effort=0.0`) using `Inkling-2-Mini`'s exact control token IDs, and aborts upstream GPU slots in `< 10 ms` cleanly on client disconnect.
 - **PHOTON Rolling-Thought Continuation (`1M` Single-Turn Output Ceiling):** When continuous thinking or code generation reaches `n_ctx`, `server.py` compresses earlier thought onto the `81.38 MiB` GPU sidecar while pinning the last `3,072` tokens verbatim and resuming seamlessly in the same SSE stream — verified up to **`96,000` continuous tokens (`4` hops, `45.8 ms` total GPU compress)** at flat **`15.16 GiB` VRAM** (`benchmarks/flappy3d_wallclock_v2_results.json`).
-- **`temp=1.0` Speculation Tuning:** Use `--spec-n-max 4 --spec-p-min 0.75` for creative `temp=1.0` sessions (`90.1–100.6 tok/s`, avoiding the `79.9 tok/s` over-drafting dip of `n=7, p_min=0.0` at `temp=1.0`; use `n=7, p_min=0.0` for greedy/code-copy `290–527 tok/s`).
+- **Probabilistic `temp=1.0` Speculative Cascade (`speculative_active: true` at `65K`):** Uses `ngram-mod(12/64) -> DSpark(n=4, p_min=0.0, probabilistic)` (`204.7 tok/s` = `2.23×` baseline on `temp=1.0` TypeScript edits, `110–174 tok/s` at `37–80%` acc on `66K–86K` tool turns, and `94.6 tok/s` on creative thinking — fixing `llama.cpp b13030`'s silent disable on `p_min=0.75`).
 
 ---
 

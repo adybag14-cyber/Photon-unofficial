@@ -102,6 +102,7 @@ class PhotonSpeculativeEngine:
         spec_type: str = "draft-dspark",   # "draft-dspark" | "ngram-map-k4v" | "ngram-mod" | "none"
         spec_draft_n_max: int = 4,
         spec_draft_p_min: float = 0.0,
+        spec_draft_sampling: Optional[str] = None,
         spec_ngram_n: Optional[int] = None,
         spec_ngram_m: Optional[int] = None,
         spec_ngram_min_hits: int = 1,
@@ -196,6 +197,8 @@ class PhotonSpeculativeEngine:
                     "--spec-draft-n-max", str(spec_draft_n_max),
                     "--spec-draft-p-min", str(spec_draft_p_min),
                 ]
+                if spec_draft_sampling:
+                    cmd += ["--spec-draft-sampling", str(spec_draft_sampling)]
                 if draft_kv_type_k:
                     cmd += ["-ctkd", draft_kv_type_k]
                 if draft_kv_type_v:
