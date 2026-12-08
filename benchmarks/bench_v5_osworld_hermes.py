@@ -7,6 +7,7 @@ THROUGH the actual installed Hermes Agent (`hermes.exe`) talking to live PHOTON 
 
 from __future__ import annotations
 
+import argparse
 import gzip
 import json
 import os
@@ -27,8 +28,91 @@ ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BENCH_DIR = os.path.join(ROOT_DIR, "benchmarks")
 HERMES_HOME = r"C:\Users\adyba\AppData\Local\hermes"
 HERMES_EXE = os.path.join(HERMES_HOME, "bin", "hermes.exe")
+
+
+def _find_hermes_python() -> str:
+    import glob
+    pm_cands = sorted(
+        glob.glob(os.path.join(HERMES_HOME, "installs", "*", "environments", "*", "venv", "Scripts", "python.exe")),
+        key=os.path.getmtime,
+        reverse=True,
+    )
+    if pm_cands:
+        return pm_cands[0]
+    return os.path.join(HERMES_HOME, "hermes-agent", "venv", "Scripts", "python.exe")
+
+
+HERMES_VENV_PY = _find_hermes_python()
+WARM_WORKER_PY = os.path.join(BENCH_DIR, "hermes_warm_worker.py")
 BASE_URL = "http://127.0.0.1:8088"
 MODEL_ID = "photon-v5-zeromat-inkling-2-mini-iq3s"
+
+
+class _WarmHermesClient:
+    """Manages a single persistent real Hermes `AIAgent` subprocess across OSWorld tasks."""
+
+    def __init__(self, reasoning: str = "medium", max_turns: int = 10, temp: Optional[float] = None) -> None:
+        env = dict(os.environ)
+        env["HERMES_HOME"] = HERMES_HOME
+        env["HERMES_DISABLE_LAZY_INSTALLS"] = "1"
+        env["PYTHONUTF8"] = "1"
+        cmd = [HERMES_VENV_PY, WARM_WORKER_PY, "--reasoning", reasoning, "--max-turns", str(max_turns)]
+        if temp is not None:
+            cmd += ["--temp", str(temp)]
+        self.proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+        )
+        assert self.proc.stdout is not None
+        ready_line = self.proc.stdout.readline()
+        if not ready_line:
+            raise RuntimeError("Warm Hermes worker exited before becoming ready")
+        info = json.loads(ready_line)
+        self.boot_s = float(info.get("boot_s", 0.0))
+
+    def call(
+        self,
+        prompt: str,
+        cwd: str,
+        max_turns: int = 10,
+        resume_session: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        assert self.proc.stdin is not None and self.proc.stdout is not None
+        req = {
+            "prompt": prompt,
+            "cwd": cwd,
+            "max_turns": max_turns,
+            "resume_session": resume_session,
+        }
+        self.proc.stdin.write(json.dumps(req) + "\n")
+        self.proc.stdin.flush()
+        line = self.proc.stdout.readline()
+        if not line:
+            raise RuntimeError("Warm Hermes worker died mid-task")
+        return json.loads(line)
+
+    def close(self) -> None:
+        try:
+            if self.proc.stdin:
+                self.proc.stdin.write(json.dumps({"cmd": "quit"}) + "\n")
+                self.proc.stdin.flush()
+                self.proc.stdin.close()
+        except Exception:
+            pass
+        try:
+            self.proc.wait(timeout=5)
+        except Exception:
+            self.proc.kill()
+
+
+_ACTIVE_MODE = "cold-stock"
+_WARM_CLIENT: Optional[_WarmHermesClient] = None
 
 
 def call_hermes(
@@ -39,9 +123,15 @@ def call_hermes(
     resume_session: Optional[str] = None,
     timeout_s: int = 120,
 ) -> Dict[str, Any]:
+    if _ACTIVE_MODE == "warm-hermes" and _WARM_CLIENT is not None:
+        return _WARM_CLIENT.call(prompt=prompt, cwd=cwd, max_turns=max_turns, resume_session=resume_session)
+
     env = dict(os.environ)
     env["HERMES_HOME"] = HERMES_HOME
     env["PYTHONUTF8"] = "1"
+    if _ACTIVE_MODE == "cold-fast":
+        env["HERMES_DISABLE_LAZY_INSTALLS"] = "1"
+
     cmd = [
         HERMES_EXE,
         "chat",
@@ -54,6 +144,8 @@ def call_hermes(
         "--in",
         cwd,
     ]
+    if _ACTIVE_MODE == "cold-fast":
+        cmd.append("-Q")
     if resume_session:
         cmd += ["--resume", resume_session]
     cmd += ["-q", prompt]
@@ -70,27 +162,34 @@ def call_hermes(
             timeout=timeout_s,
         )
         rc = proc.returncode
-        out = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
+        stdout_s = proc.stdout or ""
+        stderr_s = proc.stderr or ""
+        out = stdout_s + ("\n" + stderr_s if stderr_s else "")
         timed_out = False
     except subprocess.TimeoutExpired as exc:
         rc = -1
-        out = (exc.stdout or "") + "\n[TIMEOUT]"
+        stdout_s = exc.stdout or ""
+        stderr_s = exc.stderr or ""
+        out = stdout_s + "\n[TIMEOUT]"
         timed_out = True
     wall_s = round(time.perf_counter() - t0, 2)
 
-    m_sess = re.search(r"Session:\s+([A-Za-z0-9_\-]+)", out)
+    m_sess = re.search(r"(?:Session|session_id):\s+([A-Za-z0-9_\-]+)", out)
     sess_id = m_sess.group(1) if m_sess else None
     m_msgs = re.search(r"Messages:\s+(\d+)\s+\(([^)]+)\)", out)
     msg_summary = m_msgs.group(0) if m_msgs else ""
 
-    # Extract final Hermes reply block if present
-    reply = out
-    marker = "☤ Hermes"
-    if marker in out:
-        tail = out.split(marker)[-1]
-        if "────" in tail:
-            tail = tail.split("────")[0]
-        reply = tail.strip()
+    # Extract final Hermes reply block cleanly for both rich (`☤ Hermes`) and `-Q` quiet stdout
+    if _ACTIVE_MODE == "cold-fast" and stdout_s.strip():
+        reply = stdout_s.strip()
+    else:
+        reply = out
+        marker = "☤ Hermes"
+        if marker in out:
+            tail = out.split(marker)[-1]
+            if "────" in tail:
+                tail = tail.split("────")[0]
+            reply = tail.strip()
 
     # Check for degenerate word loops in final reply
     words = re.findall(r"\b[A-Za-z]{3,}\b", reply.lower())
@@ -214,9 +313,24 @@ def run_kv_title_interleave_regression() -> Dict[str, Any]:
     }
 
 
-def run_osworld_suite() -> Dict[str, Any]:
+def run_osworld_suite(
+    mode: str = "cold-stock",
+    out_path: Optional[str] = None,
+    reasoning: str = "medium",
+    temp: Optional[float] = None,
+) -> Dict[str, Any]:
+    global _ACTIVE_MODE, _WARM_CLIENT
+    _ACTIVE_MODE = mode
+    _WARM_CLIENT = None
+    warm_boot_s = 0.0
+    if mode == "warm-hermes":
+        _WARM_CLIENT = _WarmHermesClient(reasoning=reasoning, max_turns=10, temp=temp)
+        warm_boot_s = _WARM_CLIENT.boot_s
+        print(f"[WARM-HERMES] Booted persistent real Hermes AIAgent worker in {warm_boot_s:.2f}s", flush=True)
+
     root_tmp = tempfile.mkdtemp(prefix="photon_v5_osworld_")
     results: List[Dict[str, Any]] = []
+    t_suite0 = time.perf_counter()
 
     try:
         # 1. OSWorld 23393935: Recursive copy of .jpg files into cpjpg
@@ -447,22 +561,52 @@ def run_osworld_suite() -> Dict[str, Any]:
         print(f"[10/10] {r10['name']}: PASS={r10['pass']} (leaked_title={r10['leaked_title']}, max_rep={r10['max_consec_word_repeat']})", flush=True)
 
         passed = sum(1 for x in results if x["pass"])
+        hermes_tasks_wall_s = round(
+            sum(
+                (x["turn1"]["wall_s"] + x["turn2"].get("wall_s", 0.0))
+                if x["id"] == "osworld_multiturn_debug_and_resume"
+                else x.get("wall_s", 0.0)
+                for x in results[:9]
+            ),
+            2,
+        )
+        suite_wall_s = round(time.perf_counter() - t_suite0, 2)
         summary = {
+            "mode": mode,
+            "reasoning": reasoning,
+            "warm_boot_s": warm_boot_s,
+            "hermes_tasks_1_to_9_wall_s": hermes_tasks_wall_s,
+            "hermes_tasks_mean_s": round(hermes_tasks_wall_s / 9.0, 2),
+            "total_suite_wall_s": suite_wall_s,
             "total": len(results),
             "passed": passed,
             "score": f"{passed}/{len(results)}",
             "any_loop_detected": any(x.get("loop_detected") for x in results),
             "results": results,
         }
-        out_path = os.path.join(BENCH_DIR, "phase7_v5_osworld_hermes_offline.json")
-        with open(out_path, "w", encoding="utf-8") as f:
+        save_path = out_path or os.path.join(BENCH_DIR, "phase7_v5_osworld_hermes_offline.json")
+        with open(save_path, "w", encoding="utf-8") as f:
             json.dump(summary, f, indent=2)
-        print(f"\n=== OSWORLD OFFLINE VIA REAL HERMES AGENT SUMMARY: {passed}/{len(results)} PASS (loops={summary['any_loop_detected']}) ===", flush=True)
-        print(f"SAVED REPORT TO {out_path}", flush=True)
+        print(
+            f"\n=== OSWORLD OFFLINE [{mode}] SUMMARY: {passed}/{len(results)} PASS | "
+            f"Tasks 1-9 = {hermes_tasks_wall_s:.2f}s (mean {hermes_tasks_wall_s/9.0:.2f}s/task) | "
+            f"loops={summary['any_loop_detected']} ===",
+            flush=True,
+        )
+        print(f"SAVED REPORT TO {save_path}", flush=True)
         return summary
     finally:
+        if _WARM_CLIENT is not None:
+            _WARM_CLIENT.close()
+            _WARM_CLIENT = None
         shutil.rmtree(root_tmp, ignore_errors=True)
 
 
 if __name__ == "__main__":
-    run_osworld_suite()
+    ap = argparse.ArgumentParser(description="PHOTON v5.5 Offline OSWorld Multi-Turn Agent Benchmark via Real Hermes")
+    ap.add_argument("--mode", default="cold-stock", choices=["cold-stock", "cold-fast", "warm-hermes"])
+    ap.add_argument("--reasoning", default="medium")
+    ap.add_argument("--temp", type=float, default=None)
+    ap.add_argument("--out", default=None)
+    cli_args = ap.parse_args()
+    run_osworld_suite(mode=cli_args.mode, out_path=cli_args.out, reasoning=cli_args.reasoning, temp=cli_args.temp)

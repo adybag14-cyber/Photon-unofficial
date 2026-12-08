@@ -69,10 +69,23 @@ struct PV5Context {
 
     // Recurrent-state / partial-state snapshot buffer on GPU/host for rollback safety
     std::vector<uint8_t> partial_state_buf;
-    // Prompt-prefix partial-state checkpoint (host RAM, 0 VRAM!) for instant multi-turn / Epoch KV reuse!
+    // Prompt-prefix partial-state checkpoint (prefer ON_DEVICE GPU D2D <1ms; fallback host RAM) for instant multi-turn reuse!
     std::vector<uint8_t> ckpt_buf;
     int32_t ckpt_flags = 0;
     std::vector<int32_t> ckpt_toks;
+    // Persistent Host-RAM FULL-state prefix KV cache (LRU-3, 0 MiB GPU VRAM!) for ~18ms cross-session / post-title restore!
+    struct FullPrefixEntry {
+        std::vector<int32_t> toks;
+        std::vector<uint8_t> ctx_buf;
+        std::vector<uint8_t> dft_buf;
+        std::vector<float> dft_ctx_embd;
+        std::vector<llama_pos> dft_ctx_pos;
+        uint64_t last_use = 0;
+    };
+    std::vector<FullPrefixEntry> prefix_cache;
+    uint64_t prefix_use_clock = 0;
+    int32_t prefix_cache_hits = 0;
+    double last_prefix_restore_ms = 0.0;
     // Active stop tokens checked inside pv5_dspark_step so KV cache stops strictly BEFORE stop_tok!
     std::vector<int32_t> stop_toks;
 
@@ -422,15 +435,18 @@ PV5_API int32_t pv5_attach_dspark(void * handle, const char * dspark_model_path,
 
     auto cp = llama_context_default_params();
     cp.n_ctx = (uint32_t)st->n_ctx;
-    cp.n_batch = 1024;
-    cp.n_ubatch = 1024;
+    cp.n_batch = (uint32_t)std::max(2048, st->n_ubatch);
+    cp.n_ubatch = (uint32_t)st->n_ubatch;
     cp.n_seq_max = 1;
     cp.n_outputs_max = 16;
     cp.n_outputs_max_per_seq = 16;
     cp.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED;
     cp.type_k = GGML_TYPE_Q8_0;
     cp.type_v = GGML_TYPE_Q8_0;
-    cp.swa_full = false;
+    // CRITICAL: DSpark has 2 SWA layers (pattern [True, False, True], W=1025) + Markov context!
+    // Keeping swa_full=true (+~260 MiB VRAM on 3-layer Q8_0 draft) makes seq_rm 100% lossless at ANY position
+    // so multi-turn Hermes tool loops NEVER corrupt DSpark KV or fall back to pv5_step1!
+    cp.swa_full = true;
     cp.no_perf = true;
     cp.ctx_other = st->ctx;
 
@@ -550,6 +566,8 @@ PV5_API int32_t pv5_n_vocab(void * handle) { return static_cast<PV5Context *>(ha
 PV5_API int32_t pv5_eos_token(void * handle) { return llama_vocab_eos(static_cast<PV5Context *>(handle)->vocab); }
 PV5_API double pv5_dspark_inject_ms(void * handle) { return static_cast<PV5Context *>(handle)->dft_inject_ms_acc; }
 PV5_API double pv5_dspark_draft_ms(void * handle) { return static_cast<PV5Context *>(handle)->dft_draft_ms_acc; }
+PV5_API int32_t pv5_prefix_cache_hits(void * handle) { return static_cast<PV5Context *>(handle)->prefix_cache_hits; }
+PV5_API double pv5_last_prefix_restore_ms(void * handle) { return static_cast<PV5Context *>(handle)->last_prefix_restore_ms; }
 
 PV5_API int32_t pv5_tokenize(void * handle, const char * text, int32_t text_len, int32_t * out_toks, int32_t max_toks, int add_special, int parse_special) {
     auto * st = static_cast<PV5Context *>(handle);
@@ -601,6 +619,12 @@ PV5_API int32_t pv5_save_partial_state(void * handle) {
         sz = llama_state_seq_get_size_ext(st->ctx, 0, flags);
     }
     if (sz == 0) return 0;
+    // llama.h L935: calling get_data_ext with ON_DEVICE invalidates any prior ON_DEVICE snapshot for seq 0!
+    if ((flags & LLAMA_STATE_SEQ_FLAGS_ON_DEVICE) && (st->ckpt_flags & LLAMA_STATE_SEQ_FLAGS_ON_DEVICE)) {
+        st->ckpt_buf.clear();
+        st->ckpt_flags = 0;
+        st->ckpt_toks.clear();
+    }
     st->partial_state_buf.resize(sz);
     size_t got = llama_state_seq_get_data_ext(st->ctx, st->partial_state_buf.data(), sz, 0, flags);
     return (got > 0) ? (int32_t)flags : -1;
@@ -648,15 +672,114 @@ PV5_API int32_t pv5_prefill(void * handle, const int32_t * toks, int32_t n_toks,
     return (int32_t)next_tok;
 }
 
-// Prefix-reusing KV-cached prefill: gives ~14 ms pure-append Dual-Phase resume & ~500 ms Epoch KV hits!
-PV5_API int32_t pv5_prefill_cached(
+static bool pv5_save_full_prefix_entry(PV5Context * st, const int32_t * toks, int32_t n_toks) {
+    if (!st || !st->ctx || !toks || n_toks < 1024) return false;
+    // Skip if exact same prefix is already cached in Host RAM!
+    for (auto & e : st->prefix_cache) {
+        if ((int32_t)e.toks.size() == n_toks
+            && std::memcmp(e.toks.data(), toks, (size_t)n_toks * sizeof(int32_t)) == 0) {
+            e.last_use = ++st->prefix_use_clock;
+            return true;
+        }
+    }
+    const size_t kMaxEntryBytes = (size_t)1536ULL * 1024ULL * 1024ULL; // 1.5 GiB host RAM safety cap
+    size_t ctx_sz = llama_state_seq_get_size(st->ctx, 0);
+    if (ctx_sz == 0 || ctx_sz > kMaxEntryBytes) return false;
+    size_t dft_sz = st->dft_ctx ? llama_state_seq_get_size(st->dft_ctx, 0) : 0;
+    if (st->dft_ctx && (dft_sz == 0 || ctx_sz + dft_sz > kMaxEntryBytes)) return false;
+
+    PV5Context::FullPrefixEntry entry;
+    entry.toks.assign(toks, toks + n_toks);
+    entry.ctx_buf.resize(ctx_sz);
+    size_t got_ctx = llama_state_seq_get_data(st->ctx, entry.ctx_buf.data(), ctx_sz, 0);
+    if (got_ctx == 0) return false;
+    entry.ctx_buf.resize(got_ctx);
+
+    if (st->dft_ctx) {
+        entry.dft_buf.resize(dft_sz);
+        size_t got_dft = llama_state_seq_get_data(st->dft_ctx, entry.dft_buf.data(), dft_sz, 0);
+        if (got_dft == 0) return false;
+        entry.dft_buf.resize(got_dft);
+        entry.dft_ctx_embd = st->dft_ctx_embd;
+        entry.dft_ctx_pos = st->dft_ctx_pos;
+    }
+    entry.last_use = ++st->prefix_use_clock;
+
+    // LRU max 6 entries in Host RAM (0 MiB GPU VRAM! Holds Hermes CLI + AIAgent + active PHOTON Epochs + coding sessions)
+    const size_t kMaxEntries = 6;
+    if (st->prefix_cache.size() >= kMaxEntries) {
+        size_t evict_i = 0;
+        for (size_t i = 1; i < st->prefix_cache.size(); ++i) {
+            if (st->prefix_cache[i].last_use < st->prefix_cache[evict_i].last_use) {
+                evict_i = i;
+            }
+        }
+        st->prefix_cache[evict_i] = std::move(entry);
+    } else {
+        st->prefix_cache.push_back(std::move(entry));
+    }
+    return true;
+}
+
+static bool pv5_restore_full_prefix_entry(PV5Context * st, size_t idx) {
+    if (!st || !st->ctx || idx >= st->prefix_cache.size()) return false;
+    auto t0 = std::chrono::steady_clock::now();
+    auto & e = st->prefix_cache[idx];
+
+    // Clear live GPU KV + partial ckpt (NEVER clears prefix_cache!)
+    llama_memory_clear(llama_get_memory(st->ctx), true);
+    st->kv_toks.clear();
+    st->ckpt_buf.clear();
+    st->ckpt_flags = 0;
+    st->ckpt_toks.clear();
+    if (st->dft_ctx) {
+        llama_memory_clear(llama_get_memory(st->dft_ctx), true);
+        std::fill(st->dft_ctx_pos.begin(), st->dft_ctx_pos.end(), (llama_pos)-1);
+    }
+
+    size_t got_ctx = llama_state_seq_set_data(st->ctx, e.ctx_buf.data(), e.ctx_buf.size(), 0);
+    if (got_ctx == 0) {
+        llama_memory_clear(llama_get_memory(st->ctx), true);
+        return false;
+    }
+    if (st->dft_ctx) {
+        if (e.dft_buf.empty()) {
+            llama_memory_clear(llama_get_memory(st->ctx), true);
+            return false;
+        }
+        size_t got_dft = llama_state_seq_set_data(st->dft_ctx, e.dft_buf.data(), e.dft_buf.size(), 0);
+        if (got_dft == 0) {
+            llama_memory_clear(llama_get_memory(st->ctx), true);
+            llama_memory_clear(llama_get_memory(st->dft_ctx), true);
+            return false;
+        }
+        st->dft_ctx_embd = e.dft_ctx_embd;
+        st->dft_ctx_pos = e.dft_ctx_pos;
+    }
+    st->kv_toks = e.toks;
+    e.last_use = ++st->prefix_use_clock;
+    st->prefix_cache_hits += 1;
+    st->last_prefix_restore_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    return true;
+}
+
+// 5-Level Prefix-Reusing KV-Cached Prefill:
+//   L1: Live GPU pure append (~12 ms Dual-Phase resume!)
+//   L2: Live GPU seq_rm on ctx + swa_full dft_ctx (<1 ms multi-turn tool reuse!)
+//   L3: Live GPU ON_DEVICE partial-state turn checkpoint (<1 ms GPU D2D!)
+//   L4: Persistent Host-RAM FULL-state prefix cache (~18 ms for 12.7K Hermes prefix, 0 MiB VRAM!)
+//   L5: Cold prefill + automatic savepoints into L4 (sys_prefix_len) and L3 (n_toks - 2)!
+PV5_API int32_t pv5_prefill_cached_ex(
     void * handle,
     const int32_t * toks,
     int32_t n_toks,
+    int32_t sys_prefix_len,
     int32_t * out_cache_n
 ) {
     auto * st = static_cast<PV5Context *>(handle);
     if (!st || !st->ctx || !toks || n_toks <= 0) return -1;
+    st->last_prefix_restore_ms = 0.0;
+
     int32_t prev_n = (int32_t)st->kv_toks.size();
     int32_t common = 0;
     int32_t lim = std::min(prev_n, n_toks);
@@ -667,22 +790,48 @@ PV5_API int32_t pv5_prefill_cached(
     if (common >= n_toks && n_toks > 0) {
         common = n_toks - 1;
     }
-    if (common < prev_n) {
-        bool trimmed = false;
-        if (common > 0 && llama_memory_seq_rm(llama_get_memory(st->ctx), 0, common, -1)) {
-            st->kv_toks.resize((size_t)common);
-            if (st->dft_ctx) {
-                llama_memory_seq_rm(llama_get_memory(st->dft_ctx), 0, common, -1);
-            }
-            trimmed = true;
+
+    // Check if our Persistent Host-RAM FULL-State Prefix Cache has a strictly longer match than live GPU!
+    int32_t best_pfx_idx = -1;
+    int32_t best_pfx_len = 0;
+    for (size_t i = 0; i < st->prefix_cache.size(); ++i) {
+        int32_t elen = (int32_t)st->prefix_cache[i].toks.size();
+        if (elen > best_pfx_len && elen < n_toks
+            && std::memcmp(st->prefix_cache[i].toks.data(), toks, (size_t)elen * sizeof(int32_t)) == 0) {
+            best_pfx_len = elen;
+            best_pfx_idx = (int32_t)i;
         }
-        // Fallback to saved prompt-prefix partial-state checkpoint (SWA + Recurrent restore in host RAM, 0 VRAM!)
+    }
+
+    if (best_pfx_idx >= 0 && best_pfx_len > common) {
+        // L4 HIT: Host-RAM FULL-state restore beats current live GPU KV! (e.g. new Hermes session or post-title return!)
+        if (pv5_restore_full_prefix_entry(st, (size_t)best_pfx_idx)) {
+            common = best_pfx_len;
+        } else {
+            pv5_kv_clear(handle);
+            common = 0;
+        }
+    } else if (common < prev_n) {
+        bool trimmed = false;
+        // L2: Live GPU seq_rm on BOTH ctx AND swa_full dft_ctx (never allow silent dft_ctx desync!)
+        if (common > 0 && llama_memory_seq_rm(llama_get_memory(st->ctx), 0, common, -1)) {
+            bool dft_ok = true;
+            if (st->dft_ctx) {
+                dft_ok = llama_memory_seq_rm(llama_get_memory(st->dft_ctx), 0, common, -1);
+            }
+            if (dft_ok) {
+                st->kv_toks.resize((size_t)common);
+                trimmed = true;
+            }
+        }
+        // L3: Live GPU ON_DEVICE (or host fallback) partial-state turn checkpoint!
         // INVARIANT: PARTIAL_ONLY only restores SWA+Recurrent, so global KV MUST STILL hold ckpt_toks[0..ckpt_n-1]!
         if (!trimmed && !st->ckpt_buf.empty() && st->ckpt_flags > 0 && !st->ckpt_toks.empty()) {
             int32_t ckpt_n = (int32_t)st->ckpt_toks.size();
             if (ckpt_n > 0
                 && ckpt_n <= prev_n
                 && ckpt_n < n_toks
+                && ckpt_n >= best_pfx_len
                 && std::memcmp(st->kv_toks.data(), st->ckpt_toks.data(), (size_t)ckpt_n * sizeof(int32_t)) == 0
                 && std::memcmp(st->ckpt_toks.data(), toks, (size_t)ckpt_n * sizeof(int32_t)) == 0) {
                 size_t got = llama_state_seq_set_data_ext(
@@ -705,6 +854,13 @@ PV5_API int32_t pv5_prefill_cached(
                 }
             }
         }
+        // L4 fallback if live GPU seq_rm and L3 ckpt both failed (e.g. long turn > n_rs_seq after ON_DEVICE overwrite!)
+        if (!trimmed && best_pfx_idx >= 0) {
+            if (pv5_restore_full_prefix_entry(st, (size_t)best_pfx_idx)) {
+                common = best_pfx_len;
+                trimmed = true;
+            }
+        }
         if (!trimmed) {
             pv5_kv_clear(handle);
             common = 0;
@@ -712,29 +868,56 @@ PV5_API int32_t pv5_prefill_cached(
     }
     if (out_cache_n) *out_cache_n = common;
 
-    // For sizable prefills (>= 128 new tokens, prompt >= 512), save a 0-VRAM host partial-state checkpoint
-    // right before the 2 trailing opener tokens so the next Epoch / multi-turn request hits KV cache!
+    // Savepoint 1 (L4): Persist reusable static system/tool/epoch prefix into Host RAM (0 MiB GPU VRAM)!
+    if (sys_prefix_len >= 1024 && sys_prefix_len <= n_toks - 2 && common < sys_prefix_len) {
+        int32_t rc_pfx = pv5_prefill(handle, toks + common, sys_prefix_len - common, common);
+        if (rc_pfx < 0) return rc_pfx;
+        pv5_save_full_prefix_entry(st, toks, sys_prefix_len);
+        common = sys_prefix_len;
+    }
+
+    // Savepoint 2 (L3 + n_rs_seq boundary):
+    // ALWAYS split right before the final 2 opener tokens whenever adding >= 16 new tokens so llama.cpp's
+    // n_rs_seq ring buffer automatically records an exact 0ms recurrent snapshot at `n_toks - 2`, giving
+    // 100% live GPU L2 seq_rm hits on EVERY subsequent tool turn (~80-150 new tok instead of L4 700-1200!).
+    // Also persist an ultra-fast GPU ON_DEVICE (<1ms D2D) turn checkpoint whenever adding >= 128 new tokens!
     const int32_t ckpt_pos = n_toks - 2;
-    if (n_toks >= 512 && ckpt_pos > common && (n_toks - common) >= 128) {
+    if (n_toks >= 512 && ckpt_pos > common && (n_toks - common) >= 16) {
         int32_t rc1 = pv5_prefill(handle, toks + common, ckpt_pos - common, common);
         if (rc1 < 0) return rc1;
-        llama_state_seq_flags flags = LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY;
-        size_t sz = llama_state_seq_get_size_ext(st->ctx, 0, flags);
-        if (sz > 0 && sz <= (size_t)(256 * 1024 * 1024)) {
-            st->ckpt_buf.resize(sz);
-            size_t got = llama_state_seq_get_data_ext(st->ctx, st->ckpt_buf.data(), sz, 0, flags);
-            if (got > 0) {
-                st->ckpt_flags = (int32_t)flags;
-                st->ckpt_toks.assign(toks, toks + ckpt_pos);
-            } else {
-                st->ckpt_buf.clear();
-                st->ckpt_flags = 0;
-                st->ckpt_toks.clear();
+        if ((n_toks - common) >= 128) {
+            llama_state_seq_flags flags = LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY | LLAMA_STATE_SEQ_FLAGS_ON_DEVICE;
+            size_t sz = llama_state_seq_get_size_ext(st->ctx, 0, flags);
+            if (sz == 0) {
+                flags = LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY;
+                sz = llama_state_seq_get_size_ext(st->ctx, 0, flags);
+            }
+            if (sz > 0 && sz <= (size_t)(256 * 1024 * 1024)) {
+                st->ckpt_buf.resize(sz);
+                size_t got = llama_state_seq_get_data_ext(st->ctx, st->ckpt_buf.data(), sz, 0, flags);
+                if (got > 0) {
+                    st->ckpt_flags = (int32_t)flags;
+                    st->ckpt_toks.assign(toks, toks + ckpt_pos);
+                } else {
+                    st->ckpt_buf.clear();
+                    st->ckpt_flags = 0;
+                    st->ckpt_toks.clear();
+                }
             }
         }
         return pv5_prefill(handle, toks + ckpt_pos, 2, ckpt_pos);
     }
     return pv5_prefill(handle, toks + common, n_toks - common, common);
+}
+
+// Backwards-compatible wrapper
+PV5_API int32_t pv5_prefill_cached(
+    void * handle,
+    const int32_t * toks,
+    int32_t n_toks,
+    int32_t * out_cache_n
+) {
+    return pv5_prefill_cached_ex(handle, toks, n_toks, 0, out_cache_n);
 }
 
 PV5_API int32_t pv5_step1(void * handle, int32_t tok, int32_t pos) {

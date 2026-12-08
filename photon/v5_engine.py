@@ -115,7 +115,7 @@ class PhotonCursorTrie:
             else [(0, self.prompt_len)]
         )
 
-        self.n_unique = 5
+        self.n_unique = 7
         self._umap: Dict[Tuple[int, ...], int] = {}
         self._gmap: Dict[Tuple[int, ...], List[int]] = defaultdict(list)
         self._indexed_up_to: int = 0
@@ -143,10 +143,14 @@ class PhotonCursorTrie:
         if hard_avail < 8:
             return 0, False, False
 
-        # Cold unproven match OUTSIDE a source-file start (e.g. accidental 12-tok hit in 14K system/tool_declare!):
-        # Clamp to <= 128 tokens (~40 ms, 0 replays!) so short tool calls NEVER waste 700ms on an M=2047 false probe!
-        if self.cursor < 0 and not self._in_source_start(start_pos):
-            return min(128, self.n_rs_seq, hard_avail), False, False
+        # Cold unproven match (`self.cursor < 0`):
+        # - Outside a source-file start (e.g. accidental 12-tok hit in prose): clamp <= 128 (~38ms, 0 replays!)
+        # - Inside a source-file start on the very first probe: clamp <= 384 (~110ms, 0 replays!) until cursor locks;
+        #   once locked (`self.cursor >= 0`), subsequent step shoots straight to EOF up to M=2047 at 3,850+ tok/s!
+        if self.cursor < 0:
+            if not self._in_source_start(start_pos):
+                return min(128, self.n_rs_seq, hard_avail), False, False
+            return min(384, self.n_rs_seq, hard_avail), False, False
 
         # 1. Hard EOF boundary clipping (NEVER cross an EOF boundary or waste compute drafting past EOF!)
         dist_eof = hard_avail
@@ -416,6 +420,14 @@ class PhotonV5ZeroMatEngine:
                 ctypes.c_void_p, ctypes.POINTER(ctypes.c_int32), ctypes.c_int32, ctypes.POINTER(ctypes.c_int32)
             ]
             dll.pv5_prefill_cached.restype = ctypes.c_int32
+            dll.pv5_prefill_cached_ex.argtypes = [
+                ctypes.c_void_p, ctypes.POINTER(ctypes.c_int32), ctypes.c_int32, ctypes.c_int32, ctypes.POINTER(ctypes.c_int32)
+            ]
+            dll.pv5_prefill_cached_ex.restype = ctypes.c_int32
+            dll.pv5_prefix_cache_hits.argtypes = [ctypes.c_void_p]
+            dll.pv5_prefix_cache_hits.restype = ctypes.c_int32
+            dll.pv5_last_prefix_restore_ms.argtypes = [ctypes.c_void_p]
+            dll.pv5_last_prefix_restore_ms.restype = ctypes.c_double
             dll.pv5_kv_len.argtypes = [ctypes.c_void_p]
             dll.pv5_kv_len.restype = ctypes.c_int32
             dll.pv5_set_stop_tokens.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int32), ctypes.c_int32]
@@ -437,7 +449,8 @@ class PhotonV5ZeroMatEngine:
         override_loops: int = 0,
         n_rs_seq: int = 1024,
         dspark_model_path: Optional[str] = None,
-        dspark_n_draft: int = 5,
+        dspark_n_draft: int = 7,
+        dspark_temp_n_draft: int = 7,
         bin_dir: str = DEFAULT_B13030_DIR,
     ) -> None:
         self.dll = self._load_dll(bin_dir=bin_dir)
@@ -449,6 +462,7 @@ class PhotonV5ZeroMatEngine:
         if not self.handle:
             raise RuntimeError(f"pv5_create failed for {model_path} (K={override_experts}, L={override_loops})")
         self.dspark_n_draft = 0
+        self.dspark_temp_n_draft = max(1, int(dspark_temp_n_draft))
         if dspark_model_path and os.path.exists(dspark_model_path):
             nd = int(self.dll.pv5_attach_dspark(self.handle, dspark_model_path.encode("utf-8"), int(dspark_n_draft)))
             if nd <= 0:
@@ -1364,6 +1378,8 @@ class PhotonV5ZeroMatEngine:
         seed: Optional[int] = None,
         use_spec_patch: bool = True,
         m_max: int = 2047,
+        sys_prefix_len: int = 0,
+        dspark_temp_n_draft: Optional[int] = None,
     ) -> Tuple[List[int], Dict[str, Any]]:
         """In-process streaming generator for PHOTON v5 Hyper-ZeroMat Live Server.
 
@@ -1421,38 +1437,63 @@ class PhotonV5ZeroMatEngine:
                     return True
             return False
 
-        # Build Boundary-Trie + Lossless SpecPatch-v2 ONLY in deterministic Coding Gear (`temp <= 0.0`)!
+        # Build Boundary-Trie + Lossless SpecPatch-v2 ONLY in deterministic Coding Gear (`temp <= 0.0`)
+        # AND only when the non-system tail actually contains a substantial copyable code/file block (>= 800/1000 chars)!
+        # This eliminates ~50ms CPU trie rebuilds & false 128-tok probes on short agentic tool calls while keeping
+        # 100% of our 2,200-2,850+ tok/s large-file editing speed intact!
         trie: Optional[PhotonCursorTrie] = None
         if eff_temp <= 0.0:
-            prompt_text_eff = self.detokenize(prompt_tokens, special=True)
-            if use_spec_patch:
-                trie_init_toks, eof_bounds, edit_hotspots, source_spans = self._build_spec_patch_shadow(
-                    prompt_text_eff, prompt_tokens
+            import re
+            scan_start = max(0, int(sys_prefix_len) - 16) if (sys_prefix_len and sys_prefix_len < n_prompt - 32) else 0
+            tail_toks = prompt_tokens[scan_start:] if scan_start > 0 else prompt_tokens
+            if len(tail_toks) >= 200:
+                tail_text = self.detokenize(tail_toks, special=True)
+                has_large_code = any(
+                    len(m.group(1)) >= 800
+                    for m in re.finditer(r"(?:^|\n)```[^\n]*\n(.*?)\n```", tail_text, flags=re.S)
                 )
-            else:
-                trie_init_toks = prompt_tokens
-                eof_bounds, edit_hotspots, source_spans = self._detect_edit_boundaries(
-                    prompt_text_eff, prompt_tokens
-                )
-            trie = PhotonCursorTrie(
-                trie_init_toks,
-                n_global=12,
-                n_local=4,
-                m_init=m_max,
-                m_min=256,
-                m_max=m_max,
-                eof_boundaries=eof_bounds,
-                edit_hotspots=edit_hotspots,
-                source_spans=source_spans,
-                n_rs_seq=self.n_rs_seq,
-            )
+                if not has_large_code:
+                    has_large_code = any(
+                        len(m.group(1)) >= 1000
+                        for m in re.finditer(
+                            r"<\|message_tool\|>[^<]*?(?:<\|content_text\|>)?(.*?)<\|end_message\|>",
+                            tail_text,
+                            flags=re.S,
+                        )
+                    )
+                if has_large_code:
+                    if use_spec_patch:
+                        trie_init_toks, eof_bounds, edit_hotspots, source_spans = self._build_spec_patch_shadow(
+                            tail_text, tail_toks
+                        )
+                    else:
+                        trie_init_toks = tail_toks
+                        eof_bounds, edit_hotspots, source_spans = self._detect_edit_boundaries(
+                            tail_text, tail_toks
+                        )
+                    trie = PhotonCursorTrie(
+                        trie_init_toks,
+                        n_global=12,
+                        n_local=4,
+                        m_init=m_max,
+                        m_min=256,
+                        m_max=m_max,
+                        eof_boundaries=eof_bounds,
+                        edit_hotspots=edit_hotspots,
+                        source_spans=source_spans,
+                        n_rs_seq=self.n_rs_seq,
+                    )
 
-        # 1. KV-cached or cold prompt prefill -> gets exact first predicted token `cur_tok`!
+        # 1. KV-cached (5-level: live GPU -> seq_rm -> ON_DEVICE ckpt -> Host-RAM FULL prefix!) or cold prefill
         t_pf0 = time.perf_counter()
         p_arr = (ctypes.c_int32 * n_prompt)(*[int(t) for t in prompt_tokens])
         cache_n_c = ctypes.c_int32(0)
         if cache_prompt:
-            cur_tok = int(self.dll.pv5_prefill_cached(self.handle, p_arr, n_prompt, ctypes.byref(cache_n_c)))
+            cur_tok = int(
+                self.dll.pv5_prefill_cached_ex(
+                    self.handle, p_arr, n_prompt, int(sys_prefix_len), ctypes.byref(cache_n_c)
+                )
+            )
         else:
             self.dll.pv5_kv_clear(self.handle)
             cur_tok = int(self.dll.pv5_prefill(self.handle, p_arr, n_prompt, 0))
@@ -1461,6 +1502,7 @@ class PhotonV5ZeroMatEngine:
         prefill_ms = (time.perf_counter() - t_pf0) * 1000.0
         cache_n = int(cache_n_c.value)
         prompt_n_new = max(0, n_prompt - cache_n)
+        pfx_restore_ms = float(self.dll.pv5_last_prefix_restore_ms(self.handle)) if cache_prompt else 0.0
 
         # 2. Decode Loop
         t_dec0 = time.perf_counter()
@@ -1477,8 +1519,8 @@ class PhotonV5ZeroMatEngine:
         dspark_out_buf = (ctypes.c_int32 * 32)()
         dspark_dn_c = ctypes.c_int32(0)
         last_loop_chk = 0
-        # During creative temp > 0.0 thinking, n_draft=4 maximizes acceptance/compute ratio; temp=0 uses full n_draft=7!
-        eff_dspark_n = min(4, self.dspark_n_draft) if eff_temp > 0.0 else self.dspark_n_draft
+        temp_nd = int(dspark_temp_n_draft) if dspark_temp_n_draft is not None else self.dspark_temp_n_draft
+        eff_dspark_n = min(temp_nd, self.dspark_n_draft) if eff_temp > 0.0 else self.dspark_n_draft
 
         while len(generated) < max_new_tokens:
             if cur_tok in stop_set:
@@ -1670,6 +1712,8 @@ class PhotonV5ZeroMatEngine:
                 "dspark_calls": dspark_calls,
                 "rollback_replays": rollback_replays,
                 "max_m_reached": trie.max_m_used if trie is not None else 0,
+                "prefix_restore_ms": round(pfx_restore_ms, 1),
+                "trie_active": trie is not None,
             },
         }
         return generated, resp_info
@@ -1697,6 +1741,7 @@ class PhotonV5ServerEngine(PhotonV5ZeroMatEngine):
         override_loops: int = 0,
         n_rs_seq: int = 512,
         dspark_n_draft: int = 7,
+        dspark_temp_n_draft: int = 7,
         use_spec_patch: bool = True,
         table_dtype: str = "int4",
         sidecar_half: bool = True,
@@ -1748,6 +1793,7 @@ class PhotonV5ServerEngine(PhotonV5ZeroMatEngine):
             n_rs_seq=n_rs_seq,
             dspark_model_path=draft_model_path,
             dspark_n_draft=dspark_n_draft,
+            dspark_temp_n_draft=dspark_temp_n_draft,
             bin_dir=llama_bin_dir,
         )
 

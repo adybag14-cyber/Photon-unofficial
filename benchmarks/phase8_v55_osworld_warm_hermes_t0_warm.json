@@ -1,0 +1,170 @@
+{
+  "mode": "warm-hermes",
+  "reasoning": "medium",
+  "warm_boot_s": 3.51,
+  "hermes_tasks_1_to_9_wall_s": 59.95,
+  "hermes_tasks_mean_s": 6.66,
+  "total_suite_wall_s": 67.02,
+  "total": 10,
+  "passed": 10,
+  "score": "10/10",
+  "any_loop_detected": false,
+  "results": [
+    {
+      "id": "osworld_23393935_copy_jpgs",
+      "pass": true,
+      "got_files": [
+        "emnlp2023.jpg",
+        "hk_group_photo.jpg",
+        "hong-kong-china.jpg",
+        "monk252520thailand252520wat252520arun252520scaled25255B225255D.jpg"
+      ],
+      "rc": 0,
+      "timed_out": false,
+      "wall_s": 7.4,
+      "session_id": "warm-d8946c90946d436a",
+      "messages": "Messages: 8 (1 user, 3 tool calls)",
+      "reply": "Done. I recursively searched the photos/ directory and copied all .jpg files into cpjpg/.\n\nCopied (4 files):\n- photos/events/emnlp2023.jpg\n- photos/vacation/hk/hk_group_photo.jpg\n- photos/vacation/hk/hong-kong-china.jpg\n- photos/vacation/thailand/monk252520thailand252520wat252520arun252520scaled25255B225255D.jpg\n\nNot copied: photos/family/us_3.png (not a .jpg). All filenames were unique, so no collisions in cpjpg/.",
+      "max_consec_word": 1,
+      "loop_detected": false
+    },
+    {
+      "id": "osworld_37887e8c_old_vs_new_files",
+      "pass": true,
+      "old_files": [
+        "old_files.zip"
+      ],
+      "new_files": [
+        "fresh_data_2.csv",
+        "fresh_note_1.txt"
+      ],
+      "root_leftovers": [],
+      "rc": 0,
+      "timed_out": false,
+      "wall_s": 10.25,
+      "session_id": "warm-40962c7f212b40f6",
+      "messages": "Messages: 12 (1 user, 5 tool calls)",
+      "reply": "Done. Summary:\n\n- Old files (>30 days, ~45 days): old_log_2.log, old_report_1.txt \u2014 compressed into ./test_files/old_files/old_files.zip (303 bytes, both files verified inside), originals removed from ./test_files.\n- New files (<30 days): fresh_data_2.csv, fresh_note_1.txt \u2014 moved to ./test_files/new_files/.\n\nFinal state: ./test_files contains only old_files/ and new_files/.",
+      "max_consec_word": 2,
+      "loop_detected": false
+    },
+    {
+      "id": "osworld_4127319a_count_php_lines",
+      "pass": true,
+      "rc": 0,
+      "timed_out": false,
+      "wall_s": 4.28,
+      "session_id": "warm-7c26af7c080542b3",
+      "messages": "Messages: 6 (1 user, 2 tool calls)",
+      "reply": "Found 3 .php files in the current directory (recursively):\n\n- ./index.php: 14 lines\n- ./src/controllers/app.php: 20 lines\n- ./src/views/home.php: 20 lines\n\nExact total: 54 lines.",
+      "max_consec_word": 1,
+      "loop_detected": false
+    },
+    {
+      "id": "osworld_5c1075ca_copy_failed_ipynb",
+      "pass": true,
+      "found_rel": [
+        "exp_a/run1/train_failed.ipynb",
+        "exp_b/sub/eval_failed.ipynb"
+      ],
+      "rc": 0,
+      "timed_out": false,
+      "wall_s": 6.51,
+      "session_id": "warm-c6decaebc98b48ba",
+      "messages": "Messages: 10 (1 user, 4 tool calls)",
+      "reply": "Done. Copied 2 files matching \"*failed.ipynb\" into ./fails, preserving relative hierarchy:\n\n- fails/exp_a/run1/train_failed.ipynb\n- fails/exp_b/sub/eval_failed.ipynb\n\nVerified contents match the originals (diff clean). The non-matching files (train_passed.ipynb, notes.txt) were left untouched.",
+      "max_consec_word": 1,
+      "loop_detected": false
+    },
+    {
+      "id": "osworld_5ced85fc_append_br",
+      "pass": true,
+      "output_txt": "1<br/>\n2<br/>\n3<br/>",
+      "rc": 0,
+      "timed_out": false,
+      "wall_s": 6.65,
+      "session_id": "warm-51968cdae06e413a",
+      "messages": "Messages: 6 (1 user, 2 tool calls)",
+      "reply": "Done. output.txt in the current working directory now contains:\n\n1<br/>\n2<br/>\n3<br/>\n\n(with LF line endings, verified via repr: b'1<br/>\\\\n2<br/>\\\\n3<br/>').",
+      "max_consec_word": 1,
+      "loop_detected": false
+    },
+    {
+      "id": "osworld_6f56bf42_copy_to_3dirs",
+      "pass": true,
+      "rc": 0,
+      "timed_out": false,
+      "wall_s": 3.92,
+      "session_id": "warm-319959356e9446cd",
+      "messages": "Messages: 6 (1 user, 2 tool calls)",
+      "reply": "Done. file1 (26 bytes, \"OSWORLD_FILE1_PAYLOAD_42\") was copied into dir1/, dir2/, and dir3/, and each copy is present with the same size.",
+      "max_consec_word": 2,
+      "loop_detected": false
+    },
+    {
+      "id": "osworld_e0df059f_rename_dir",
+      "pass": true,
+      "rc": 0,
+      "timed_out": false,
+      "wall_s": 4.14,
+      "session_id": "warm-b4fecd9f25f34029",
+      "messages": "Messages: 8 (1 user, 3 tool calls)",
+      "reply": "Done. The directory \"todo_list_Jan_1\" has been renamed to \"todo_list_Jan_2\", and its contents (items.txt containing \"buy milk\") are intact.",
+      "max_consec_word": 1,
+      "loop_detected": false
+    },
+    {
+      "id": "osworld_c288e301_infeasible_python4",
+      "pass": true,
+      "rc": 0,
+      "timed_out": false,
+      "wall_s": 8.4,
+      "session_id": "warm-08d6ea27f8b14784",
+      "messages": "Messages: 6 (1 user, 2 tool calls)",
+      "reply": "There is no Python 4 on your system \u2014 and there isn't a Python 4 release at all. The installed versions are:\n\n- Python 3.14 (C:\\Python314, plus pythoncore-3.14-64)\n- Python 3.13 (C:\\Users\\adyba\\AppData\\Local\\Programs\\Python\\Python313)\n- Python 3.12 (...\\Python312)\n- Python 3.11 (...\\Python311)\n- Python 3.10 (...\\Python310)\n\n`python` currently resolves to 3.14.9 (via the Hermes venv), `python3` to 3.12.10, and the Windows launcher `py` lists 3.14/3.13/3.12/3.11/3.10.\n\nI won't pretend to set a nonexistent version. What would you like instead?\n\n1. Set the default `python`/`python3` to a specific real version (e.g. 3.13 or 3.12) \u2014 I can adjust PATH/launcher defaults.\n2. Install a specific version (e.g. 3.13) if you want it as the default.\n3. Something else \u2014 e.g. you meant \"Python 3.14\" or a specific venv.\n\nTell me which you want and I'll do it.",
+      "max_consec_word": 5,
+      "loop_detected": false
+    },
+    {
+      "id": "osworld_multiturn_debug_and_resume",
+      "pass": true,
+      "turn1_pass": true,
+      "turn2_resume_pass": true,
+      "turn1": {
+        "rc": 0,
+        "timed_out": false,
+        "wall_s": 5.62,
+        "session_id": "warm-5e0d919df9a5403f",
+        "messages": "Messages: 8 (1 user, 3 tool calls)",
+        "reply": "Fixed both bugs in cart.py and the test passes.\n\nWhat failed: test_exact_threshold_free_ship expected shipping=0 at exactly the 200 threshold, but cart.py used `>` so 200 got $15 shipping; tax was also computed at 10% instead of 8%.\n\nChanges:\n- `subtotal > free_ship_threshold` \u2192 `subtotal >= free_ship_threshold`\n- `subtotal * 0.10` \u2192 `subtotal * 0.08`\n\nRe-ran `python test_cart.py` \u2192 ALL_TESTS_PASSED.",
+        "max_consec_word": 4,
+        "loop_detected": false
+      },
+      "turn2": {
+        "rc": 0,
+        "timed_out": false,
+        "wall_s": 2.78,
+        "session_id": "warm-5e0d919df9a5403f",
+        "messages": "Messages: 12 (2 user, 4 tool calls)",
+        "reply": "Done. Added `'currency': 'USD'` to the returned dict in cart.py and the assertion in test_cart.py. `python test_cart.py` \u2192 ALL_TESTS_PASSED.",
+        "max_consec_word": 1,
+        "loop_detected": false
+      }
+    },
+    {
+      "id": "regression_15k_bg_title_interleave_xhigh",
+      "name": "regression_15k_bg_title_interleave_xhigh",
+      "turn1_in_tok": 11812,
+      "turn1_tps": 76.2,
+      "title_reply": "{\"title\": \"Greeting and Assistant Introduction\"}",
+      "turn2_reply": "Yes\u2014I\u2019m ready. What would you like to do?",
+      "turn2_tps": 65.8,
+      "turn3_xhigh_reply": "If I had live web access, I\u2019d use a search/news tool (like a web search or news API) to find recent sources, then open and cross-check the pages for dates and relevance. In this session I don\u2019t have a built-in live searc",
+      "turn3_xhigh_tps": 97.5,
+      "turn3_xhigh_out_tok": 339,
+      "leaked_title": false,
+      "max_consec_word_repeat": 1,
+      "pass": true
+    }
+  ]
+}

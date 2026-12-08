@@ -1035,6 +1035,7 @@ class PhotonApogeeServerState:
         top_p: Optional[float] = None,
         top_k: Optional[int] = None,
         stop_on_think_end: bool = False,
+        sys_prefix_len: int = 0,
     ) -> Tuple[str, str, List[Dict[str, Any]], Dict, bool, List[int], Dict[str, Any]]:
         """True token-by-token streaming (PHOTON v5 native in-process Zero-Mat OR v4 llama-server /completion).
 
@@ -1264,6 +1265,7 @@ class PhotonApogeeServerState:
                     min_p=min_p,
                     seed=seed,
                     use_spec_patch=getattr(self.eng, "use_spec_patch", True),
+                    sys_prefix_len=sys_prefix_len,
                 )
                 _flush_utf8_hold(mode)
                 if stop_on_think_end and final_ev.get("stopping_word") == "<|end_message|>" and mode == "thinking":
@@ -1624,6 +1626,53 @@ class PhotonApogeeServerState:
         self._cached_is_ultra = use_ultra
         return cache, False, use_ultra
 
+    _DYNAMIC_PREFIX_MARKERS = (
+        "\nConversation started:",
+        "\n# Hermes runtime environment",
+        "\nCurrent working directory:",
+        "\nWorking directory:",
+        "\nCurrent time:",
+        "\nCurrent date:",
+        "\nSession ID:",
+        "\nPlatform:",
+        "\nLocal time:",
+        "\nToday's date",
+        "<|message_system|><|content_text|>Thinking effort level:",
+    )
+
+    def _compute_static_prefix_len(self, prompt_text: str, tokens: List[int]) -> int:
+        """Compute exact bit-identical static prefix length (tools + static system prompt before CWD/timestamp)
+        for PHOTON v5.5 Host-RAM FULL-state prefix KV caching (~18 ms restore vs ~5,400 ms prefill!).
+        """
+        n_tok = len(tokens)
+        if n_tok < 1200:
+            return 0
+        u_pos = prompt_text.find("<|message_user|>")
+        search_end = u_pos if u_pos > 0 else len(prompt_text)
+        # Prefer cutting right before per-task CWD marker so same-day Conversation started/Model/Host stay cached too!
+        split_ch = -1
+        for cwd_marker in ("\nCurrent working directory:", "\nWorking directory:"):
+            idx = prompt_text.find(cwd_marker, 0, search_end)
+            if idx > 0 and (split_ch < 0 or idx < split_ch):
+                split_ch = idx
+        if split_ch < 0:
+            for marker in self._DYNAMIC_PREFIX_MARKERS:
+                idx = prompt_text.find(marker, 0, search_end)
+                if idx > 0 and (split_ch < 0 or idx < split_ch):
+                    split_ch = idx
+        if split_ch < 0 and u_pos > 0:
+            # No dynamic runtime header inside system prompt (e.g. static 14K system prompt) -> cache up to user turn!
+            split_ch = u_pos
+        if split_ch < 2048:
+            return 0
+        pfx_toks = self.eng.tokenize(prompt_text[:split_ch], add_special=True, parse_special=True)
+        # Walk exact token match boundary so BPE seams can NEVER drift!
+        k = 0
+        lim = min(len(pfx_toks), n_tok - 4)
+        while k < lim and pfx_toks[k] == tokens[k]:
+            k += 1
+        return k if k >= 1024 else 0
+
     def run_generation(
         self,
         prompt_text: str,
@@ -1675,10 +1724,13 @@ class PhotonApogeeServerState:
             select_ms = 0.0
             route_tag = "DIRECT"
             arch_len = 0
+            sys_prefix_len = 0
 
             if raw_len <= self.eng.direct_threshold:
                 reconstructed = tokens
                 used_direct = True
+                if not raw_completion and getattr(self.eng, "is_v5_native", False):
+                    sys_prefix_len = self._compute_static_prefix_len(prompt_text, reconstructed)
             else:
                 t_part = time.perf_counter()
                 # Detect multi-turn / tool-using agentic conversation vs. single huge pasted document!
@@ -1731,6 +1783,7 @@ class PhotonApogeeServerState:
                             route_tag = f"PHOTON-EPOCH-{self._epoch_id}"
                             cache_hit = True
                             arch_len = self._epoch_arch_len
+                            sys_prefix_len = len(self._epoch_base_tokens)
                             select_ms = (time.perf_counter() - t_part) * 1000.0
                             used_epoch_append = True
 
@@ -1813,6 +1866,7 @@ class PhotonApogeeServerState:
                         )
                         self._epoch_eff_str = eff_str
                         self._epoch_arch_len = arch_len
+                        sys_prefix_len = len(base_no_open)
                         route_tag = f"PHOTON-EPOCH-{self._epoch_id}(new)"
 
             # Final hard guarantee: prompt fits cleanly with huge room left for unlimited thinking!
@@ -1867,6 +1921,7 @@ class PhotonApogeeServerState:
             prompt_ms = 0.0
             prompt_n = 0
             cache_n = 0
+            pfx_restore_ms = 0.0
             pred_ms = 0.0
             pred_n = 0
             draft_n = 0
@@ -1912,6 +1967,7 @@ class PhotonApogeeServerState:
                     top_p=hop_top_p,
                     top_k=hop_top_k,
                     stop_on_think_end=in_think_phase,
+                    sys_prefix_len=(0 if rolled_this_req else sys_prefix_len),
                 )
                 if c_part:
                     content_acc.append(c_part)
@@ -1929,6 +1985,7 @@ class PhotonApogeeServerState:
                 prompt_n += int(tim.get("prompt_n", 0))
                 if hop_i == 1:
                     cache_n = int(tim.get("cache_n", 0))
+                    pfx_restore_ms = float((resp.get("v5_stats") or {}).get("prefix_restore_ms", 0.0))
                 pred_ms += hop_pred_ms
                 pred_n += hop_pred_n
                 draft_n += int(tim.get("draft_n", 0))
@@ -2047,11 +2104,12 @@ class PhotonApogeeServerState:
             total_ms = compress_ms + select_ms + srv_wall_ms
             acc_rate = (draft_acc / draft_n) if draft_n > 0 else 0.0
             log_tag = "PHOTON-v5" if getattr(self.eng, "is_v5_native", False) else "PHOTON-v4"
+            pfx_tag = f", pfx_ram={pfx_restore_ms:.0f}ms" if pfx_restore_ms > 0.0 else ""
             print(
                 f"[{log_tag}] #{req_idx} {route_tag}"
                 f"{'(hit)' if cache_hit else ''}"
                 f"{f'[roll={roll_hops}]' if roll_hops > 1 else ''}"
-                f" | in={raw_len}->{len(reconstructed)} (kv_cache={cache_n}, pf_new={prompt_n}, arch={arch_len})"
+                f" | in={raw_len}->{len(reconstructed)} (kv_cache={cache_n}, pf_new={prompt_n}, arch={arch_len}{pfx_tag})"
                 f" | out={pred_n} tok @ {pred_tps:.1f} tok/s (acc={acc_rate*100:.1f}%){dp_log}"
                 f" | tools={len(tool_calls)} | think_chars={len(reasoning)} | txt_chars={len(content)}"
                 f" | pf={total_pf_ms:.0f}ms | e2e={total_ms/1000:.2f}s",
@@ -2483,6 +2541,7 @@ def main() -> None:
     parser.add_argument("--max-output-ceiling", type=int, default=1_048_576)
     parser.add_argument("--spec-type", default="auto", help="v4 fallback spec-type: auto | ngram-simple | ngram-simple,draft-dspark | none")
     parser.add_argument("--spec-n-max", type=int, default=7, help="DSpark neural draft length (7=full block_size=8 for v5; 5 for v4)")
+    parser.add_argument("--dspark-temp-n-draft", type=int, default=7, help="DSpark neural draft length during creative temp > 0 thinking (v5)")
     parser.add_argument("--spec-p-min", type=float, default=0.0)
     parser.add_argument("--spec-draft-sampling", default="greedy", choices=["greedy", "probabilistic"])
     parser.add_argument("--spec-ngram-match", type=int, default=16)
@@ -2518,6 +2577,7 @@ def main() -> None:
             override_experts=args.override_experts,
             n_rs_seq=args.n_rs_seq,
             dspark_n_draft=args.spec_n_max,
+            dspark_temp_n_draft=args.dspark_temp_n_draft,
             use_spec_patch=args.spec_patch,
             table_dtype="int4",
             sidecar_half=True,

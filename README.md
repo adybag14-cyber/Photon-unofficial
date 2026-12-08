@@ -44,6 +44,7 @@ Inspired by Fujitsu's ACL 2026 **PHOTON** (*Parallel Hierarchical Operation for 
 | **PHOTON v5 Zero-Mat `IQ3_S` Lossless (`L=3, K=8` NO-PATCH)** | **17.43 GiB** (`10K` `F16` KV) | 560 MiB (`+RS512`) | `918 ms` @ 3.1K | **`2,128.4` peak / `1,420.7` mean** (`174.0` novel) | **5/5** (Zero-Mat Triton-FP8 `M≤2047` + Native DSpark-7!) |
 | **PHOTON v5 Zero-Mat `IQ3_S` Lossless (`+SpecPatch-v2`)** | **17.55–17.97 GiB** | 560 MiB (`+RS512`) | `888 ms` @ 3.1K | **`2,785.0` FP8 / `2,847.1` BF16 peak (`2,377.3` mean!!)** | **5/5** (100% Bit-Exact Target Verified; **`2,925.7` in `MoE K=6`!**) |
 | **PHOTON v5 Hyper-ZeroMat Live OpenAI / Hermes SSE** | **21.24 GiB** (`64K` `F16` KV) | 2,528 MiB (`64K`) | **`802.7 ms` @ `105K` Epoch (`130.8K/s`!)** | **`2,819.0` Live SSE (`1,763.9` Dual-Phase, `189.6` novel!)** | **7/7 Live SSE** (`52.8 ms` Dual-Phase KV resume + 105K Zero-Amnesia!) |
+| **PHOTON v5.5 Headless Hermes OSWorld Wall-Time** | **22.07 GiB** (`48K` `F16` KV + `swa_full` DSpark) | 2,016 MiB (`48K`) | **`61–76 ms` L4 Host-RAM Restore** (`12.85K` prefix!) | **`193–256 tok/s`** 14K tools (`2,632` live SSE; **`864` @ `105K`!**) | **10/10 OSWorld** (`195.56 s → 119.98 s` cold / **`59.95 s`** warm = **`3.26×`**!) |
 | **PHOTON v2 Multi-User `np=4`** (`4× 64K` Concurrent) | **11.50 GB** | 646.0 MiB (`161.5/slot`) | 4 simultaneous streams | **`242.5 agg tok/s`** decode | **4/4** (`162.3` E2E agg tok/s) |
 | **PHOTON v3 Live `32M / 64M / 100M` Tokens!** | **12.4–13.9 GiB** (`nvidia-smi`!) | **85.5 MiB (`219,298×` cut!)** | **10.13 s Cold (`9.87M/s`) / `641 ms` Cached (`156.05M/s`!!)** | `0.000073 eff bpe` (vs `17.88 TiB` FP16 = `229× H100`!) | **9/9 (100%)** (`8,232×` full-state cut!) |
 | **PHOTON v3 2-Hop + Stratified MR + 1.57M Repo AST** | 11.1–11.5 GB | `85.5–512 MiB` | `16–21 ms` 2-hop; `8.88 s` 128K sum; `392 ms` 1.57M index | `197–235 tok/s` live C++ refactor | **4/4 2-Hop, 4/4 MR, 4/5 (80%) Real 1.57M Repo!** |
@@ -90,6 +91,8 @@ unofficial-photon/
 ├── benchmarks/
 │   ├── bench_v5_2000tps.py               # PHOTON v5 Frontier Suite: 2,128 NO-PATCH, 2,785-2,847 Lossless (2,377 mean!), 2,926 MoE K=6!
 │   ├── bench_v5_live_hermes.py           # PHOTON v5 Live OpenAI/Hermes SSE E2E (2,819 tok/s SSE, 52.8ms Dual-Phase, 130.8K/s 105K Epoch!)
+│   ├── bench_v5_osworld_hermes.py        # PHOTON v5.5 Offline 10-Task OSWorld Suite via Real Headless Hermes (195.56s -> 59.95s, 3.26x!)
+│   ├── hermes_warm_worker.py             # Persistent Warm Headless Hermes AIAgent JSONL Worker (eliminates 5-9s cold CLI boot!)
 │   ├── bench_v4_live_hermes.py           # PHOTON v4 Live OpenAI/Hermes SSE E2E (907.5 tok/s write_file, Dual-Phase, 105K Epoch!)
 │   ├── bench_v4_exact_ngram.py           # Zero-collision ngram-simple(16/512) vs ngram-mod/map-k/k4v sweep (5/5 @ 64K!)
 │   ├── bench_v4_overhead_lab.py          # 927.0 tok/s peak + DSpark-5/7 & 262K-vocab logit PCIe ceiling profiling
@@ -190,6 +193,20 @@ for chunk in stream:
 | **Hermes Turn-2 Follow-Up `write_file` Tool Call** (`effort=0`, SSE) | `7,032` tok | `3,372` tok | **`1,316.3 tok/s`** (`1,657.5 tok/s` live mid-stream!) | `69.6%` | **PASS** |
 | **105K-Token Multi-Turn Agent Session** *(Epoch KV-Hit `802.7 ms` = `130.8K eff tok/s`!)* | **`104,985` → `16,293`** | `2,084` tok | **`746.3 tok/s`** *(99.99% KV hit `14,322/14,324` + Zero Amnesia!)* | `55.2%` | **PASS** |
 | **Pure Novel From-Scratch Coding** *(A* Hex Pathfinder — 0 Overlap, Honest Floor)* | `56` tok | `600` tok | **`189.6 tok/s`** *(2.5× baseline `76.4`)* | `59.2%` | **PASS** |
+
+#### C. PHOTON v5.5 Headless Hermes OSWorld Offline Wall-Time Suite (`benchmarks/bench_v5_osworld_hermes.py` -> `phase8_v55_hermes_walltime_opt.json`)
+
+Real end-to-end wall-clock timing across **8 official `xlang-ai/OSWorld` OS tasks + multi-turn `--resume` code debug/edit/test + 15K-chat/background-title/xhigh KV-integrity regression**, executed via the real installed **Hermes Agent** (all 18 `hermes-cli` tools, real bash `terminal` tool, `--reasoning medium`, 100% lossless `K=8` `Inkling-2-Mini IQ3_S`, `0` loops):
+
+| Headless Hermes Track (`10/10 PASS`, `loops=False`, 100% Lossless `K=8`) | Tasks 1–9 Wall-Clock | Mean / Task | Steady-State (T2–9) | Speedup vs Baseline | Notes |
+|---|---:|---:|---:|---:|---|
+| **Baseline PHOTON v5** (`cold-stock` `hermes.exe`) | `195.56 s` | `21.73 s` | `21.83 s` | `1.00×` | Cold `13.5K` prefill (`5.4 s/task`) + `swa_full=false` DSpark degradation + `hermes_bootstrap` |
+| **PHOTON v5.5 Track 1A** (`cold-stock`, unchanged `hermes.exe` CLI!) | **`119.98 s`** | **`13.33 s`** | `13.42 s` | **`1.63×`** | Pure server speedup: L4 Host-RAM prefix cache (`61–76 ms` restore!), `dft_ctx swa_full=true`, `DSpark-7` `temp>0`, `n_toks-2` `n_rs_seq` boundary, zero-overhead Phase-2 |
+| **PHOTON v5.5 Track 1B** (`cold-fast`: `HERMES_DISABLE_LAZY_INSTALLS=1` + `-Q`) | **`113.28 s`** | **`12.59 s`** | **`10.91 s`** | **`1.73×`** (`2.00×` steady) | Official Hermes env + quiet flag cuts `hermes_bootstrap` (`5.27 s → 0.15 s`) & Rich UI |
+| **PHOTON v5.5 Track 2A** (`warm-hermes` persistent `AIAgent`, exact `temp=1.0`) | **`73.50 s`** | **`8.17 s`** | **`7.57 s`** | **`2.66×`** | Eliminates repeated Python/OpenAI/Pydantic/toolset cold-boot via `benchmarks/hermes_warm_worker.py` |
+| **PHOTON v5.5 Track 2B** (`warm-hermes`, `--default-temp 0.0` Single-Phase) | **`65.26 s`** cold / **`59.95 s`** warm | **`6.66 s`** | **`6.57 s`** | **`3.26×`** | Single-phase deterministic agentic gear (`193–256 tok/s` at 14K context; explicit `temp=1.0` requests like Task 10 `xhigh` & Web UI still run at `temp=1.0`!) |
+
+*(Live SSE coding regression re-verified on the exact same v5.5 server: **`2,631.8 tok/s`** 6-edit refactor, **`1,671.6 tok/s`** Dual-Phase `write_file`, **`864.4 tok/s`** `105K` Epoch `write_file` up from `746.3 tok/s`, and **`186.8 tok/s`** pure novel floor — `7/7 PASS`!)*
 
 ### How PHOTON v5 Hyper-ZeroMat Works Under the Hood
 

@@ -1,0 +1,131 @@
+{
+  "benchmark": "OSWorld Offline 10-Task Suite via Real Headless Hermes Agent (RTX 4090, 26B Inkling-2-Mini IQ3_S, 100% Lossless K=8)",
+  "tracks": [
+    {
+      "track": "Baseline v5 (cold-stock)",
+      "file": "phase7_v5_osworld_hermes_offline.json",
+      "score": "10/10",
+      "any_loop_detected": false,
+      "tasks_1_to_9_wall_s": 195.56,
+      "mean_s_per_task": 21.73,
+      "steady_state_tasks_2_to_9_mean_s": 21.83,
+      "speedup_vs_baseline": 1.0,
+      "per_task_wall_s": [
+        20.89,
+        23.89,
+        15.06,
+        18.54,
+        18.26,
+        16.1,
+        18.37,
+        32.79,
+        31.66
+      ]
+    },
+    {
+      "track": "v5.5 Track 1A (cold-stock, unchanged CLI)",
+      "file": "phase8_v55_osworld_cold_stock.json",
+      "score": "10/10",
+      "any_loop_detected": false,
+      "tasks_1_to_9_wall_s": 119.98,
+      "mean_s_per_task": 13.33,
+      "steady_state_tasks_2_to_9_mean_s": 13.42,
+      "speedup_vs_baseline": 1.63,
+      "per_task_wall_s": [
+        12.64,
+        17.0,
+        9.24,
+        11.08,
+        11.29,
+        9.86,
+        10.46,
+        15.85,
+        22.56
+      ]
+    },
+    {
+      "track": "v5.5 Track 1B (cold-fast -Q + DISABLE_LAZY)",
+      "file": "phase8_v55_osworld_cold_fast.json",
+      "score": "10/10",
+      "any_loop_detected": false,
+      "tasks_1_to_9_wall_s": 113.28,
+      "mean_s_per_task": 12.59,
+      "steady_state_tasks_2_to_9_mean_s": 10.91,
+      "speedup_vs_baseline": 1.73,
+      "per_task_wall_s": [
+        25.99,
+        13.76,
+        7.51,
+        9.47,
+        7.75,
+        7.75,
+        9.63,
+        14.99,
+        16.43
+      ]
+    },
+    {
+      "track": "v5.5 Track 2A (warm-hermes AIAgent, t=1.0)",
+      "file": "phase8_v55_osworld_warm_hermes_t10.json",
+      "score": "10/10",
+      "any_loop_detected": false,
+      "tasks_1_to_9_wall_s": 73.5,
+      "mean_s_per_task": 8.17,
+      "steady_state_tasks_2_to_9_mean_s": 7.57,
+      "speedup_vs_baseline": 2.66,
+      "per_task_wall_s": [
+        12.97,
+        9.13,
+        5.8,
+        5.52,
+        11.47,
+        4.11,
+        3.94,
+        8.63,
+        11.93
+      ]
+    },
+    {
+      "track": "v5.5 Track 2B (warm-hermes, t=0.0 cold L4)",
+      "file": "phase8_v55_osworld_warm_hermes_t0.json",
+      "score": "10/10",
+      "any_loop_detected": false,
+      "tasks_1_to_9_wall_s": 65.26,
+      "mean_s_per_task": 7.25,
+      "steady_state_tasks_2_to_9_mean_s": 6.58,
+      "speedup_vs_baseline": 3.0,
+      "per_task_wall_s": [
+        12.62,
+        9.06,
+        4.0,
+        6.07,
+        6.99,
+        3.71,
+        4.15,
+        9.98,
+        8.68
+      ]
+    },
+    {
+      "track": "v5.5 Track 2B (warm-hermes, t=0.0 warm L4)",
+      "file": "phase8_v55_osworld_warm_hermes_t0_warm.json",
+      "score": "10/10",
+      "any_loop_detected": false,
+      "tasks_1_to_9_wall_s": 59.95,
+      "mean_s_per_task": 6.66,
+      "steady_state_tasks_2_to_9_mean_s": 6.57,
+      "speedup_vs_baseline": 3.26,
+      "per_task_wall_s": [
+        7.4,
+        10.25,
+        4.28,
+        6.51,
+        6.65,
+        3.92,
+        4.14,
+        8.4,
+        8.4
+      ]
+    }
+  ]
+}
